@@ -13,6 +13,7 @@ CB-01 è un avatar da scrivania interattivo in stile CRT neon (zero build step, 
 - cloudflare-worker.js: proxy Cloudflare Worker pronto al copia-incolla e allineato al Worker originale dell'utente. Mantiene /groq/* e /gemini/* identici e aggiunge POST /gemini/live-token (genera ephemeral token monouso via v1beta/auth_tokens usando env.GEMINI_API_KEY).
 - avatar_opzioni.html: editor offline unificato con 3 iframe via srcdoc (schedule, audio, source). Completamente compatibile con index.html aggiornato: i blocchi AUDIO_CONFIG, SPEECH_VOLUME_CONFIG, MIC_CONFIG, SCHEDULED_EVENTS, VOICE_REPLIES e MIC_PHRASES sono intatti e aggiornati nelle etichette (A / Live+ctx, T / Live).
 - audio_sourge.js: testo di default letto da L e usato come contesto da A e Live (window.AUDIO_SOURGE = `ciao`;).
+- memoria.js: memoria persistente opzionale (window.AVATAR_MEMORIA = `...`), caricata come tag script con cache-busting; aggiunta al prompt di sistema in T, A e Live tramite compactMemory() + memoryBlock(); se manca resta vuota. Contenuto attuale: Cibigero Bruno, dipendente Stellantis, creatore Bruno. Documentata in README.md.
 - README.md: documentazione utente e tecnica completa del repository.
 
 Configurazione attuale in index.html:
@@ -26,6 +27,7 @@ Configurazione attuale in index.html:
 - Live ('speech'): SpeechRecognition continua it-IT + REST (/gemini o /groq, segue tasto G) + speakText (0 token audio, compatibile Livello gratuito). Live nativo ('gemini-live' / 'auto'): responseModalities: ['AUDIO'] + outputAudioTranscription: {} (richiede billing/quota Live attiva; altrimenti restituisce 1011 quota exceeded).
 - SPEECH_VOLUME_CONFIG = { aiContextVolume: 0.9, aiNoContextVolume: 0.9, readVolume: 0.85 }
 - CONTEXT_MAX_CHARS = 200000
+- MEMORY_FILE = 'memoria.js' | MEMORY_MAX_CHARS = 1000 (tetto caratteri memoria, ~250-350 token)
 - localStorage: persiste avatar_master_vol e avatar_mic; rimuove sempre avatar_muted e avatar_subs all'avvio.
 
 3. MODIFICHE GIÀ COMPLETATE E BUG RISOLTI
@@ -49,10 +51,13 @@ Configurazione attuale in index.html:
 - Supporto opzionale a google_search grounding su Gemini per notizie/risultati/domande recenti (shouldUseWebSearch) con fallback trasparente alla chiamata standard se non abilitato sul piano gratuito. (Open-Meteo rimosso su richiesta: nessuna integrazione meteo dedicata né richiesta di geolocalizzazione.)
 - Test reale su cb01-proxy confermato: google_search restituisce HTTP 429 RESOURCE_EXHAUSTED sul Livello gratuito Google AI Studio. (Iniezione di data e ora nel system prompt rimossa su richiesta perché il modello la ripeteva troppo spesso nelle risposte.)
 - Aggiunti occhiali rettangolari con montatura spessa e leggero riflesso sulle lenti + accenno discreto di barba corta con qualche pelo bianco sparso (mento, mascella e guance basse; senza baffi) alla skin wireframe originale (drawDefaultFace) in index.html, per richiamare l'aspetto dell'autore.
+- Aggiunta memoria persistente opzionale memoria.js (window.AVATAR_MEMORIA) in index.html: loadSystemMemory() la carica come tag script con cache-busting (funziona da file:// e su GitHub Pages, fallback vuoto se manca), compactMemory() toglie spazi doppi, tab, righe vuote e duplicate e applica il tetto MEMORY_MAX_CHARS=1000, memoryBlock() la aggiunge con etichetta minima al prompt di sistema in T, A (dopo materiale) e Live (entrambi i motori). Contenuto iniziale: si chiama Cibigero Bruno, è un dipendente Stellantis, il creatore si chiama Bruno.
+- Documentazione aggiornata (README.md e prompt.txt) per memoria.js: formato, funzionamento, risparmio token, risoluzione problemi.
 
 4. VINCOLI E DETTAGLI ANCORA APERTI
 Vincoli da rispettare:
 - NON rinominare audio_sourge.js né window.AUDIO_SOURGE (refuso storico intenzionale, referenziato ovunque).
+- NON rinominare memoria.js né window.AVATAR_MEMORIA.
 - NON esporre mai API key in index.html (tutto passa da cb01-proxy).
 - Mantenere intatti i blocchi AUDIO_CONFIG, SPEECH_VOLUME_CONFIG, MIC_CONFIG, SCHEDULED_EVENTS, VOICE_REPLIES, MIC_PHRASES in index.html per la compatibilità con avatar_opzioni.html.
 

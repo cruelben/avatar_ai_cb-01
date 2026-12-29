@@ -13,6 +13,7 @@ CB-01 è un piccolo progetto HTML/JS senza dipendenze, senza build step, senza s
 
 - **`index.html`** — l'avatar completo (canvas, voce, microfono, modalità AI, skin, master volume).
 - **`audio_sourge.js`** — file di testo di default, letto dal tasto `L` e usato come contesto dalla modalità `A`.
+- **`memoria.js`** — memoria persistente opzionale dell'avatar (`window.AVATAR_MEMORIA`), aggiunta al prompt di sistema in tutte le modalità AI.
 - **`avatar_opzioni.html`** — editor unificato per modificare configurazione, frasi, volumi, reattività e per convertire PDF/TXT/JS in `audio_sourge.js`.
 
 L'idea è un Tamagotchi da scrivania: non un assistente, non un chatbot, ma una presenza con un po' di personalità che ti tiene compagnia mentre lavori, ti ricorda di staccare e ogni tanto ti prende in giro.
@@ -202,6 +203,28 @@ Se vuoi usare un documento **al volo**, senza convertirlo:
 
 ---
 
+## Memoria persistente (`memoria.js`)
+
+`memoria.js` è un file opzionale nella **stessa cartella** di `index.html`. Serve a dare all'avatar fatti fissi su di sé e sul suo utente, in tutte le modalità AI (`T`, `A`, `Live`). È diverso da `audio_sourge.js`: la memoria vale sempre, il materiale di contesto vale solo in `A` e con `OPEN FILE`.
+
+**Formato** (una riga per fatto, tra i backtick):
+
+```js
+window.AVATAR_MEMORIA = `
+Ti chiami Cibigero Bruno.
+Sei un dipendente di Stellantis.
+Il tuo creatore si chiama Bruno.
+`;
+```
+
+- Il file viene caricato come tag `<script>` (non con `fetch`): funziona sia da `file://` sia su GitHub Pages.
+- Se il file manca o è vuoto, l'avatar funziona come prima.
+- Il file viene letto a ogni caricamento della pagina: salvi e ricarichi `index.html`.
+- Per risparmiare token: spazi doppi, tab, righe vuote e righe identiche ripetute vengono rimossi automaticamente. Il testo inviato ha un'etichetta minima (`MEMORIA:`) e un tetto di **1000 caratteri** (circa 250–350 token); la parte in eccesso viene scartata a fine riga.
+- Non scrivere backtick `` ` `` o la sequenza `${` nel testo.
+
+---
+
 ## Lo strumento opzioni (`avatar_opzioni.html`)
 
 È un editor unificato che permette di modificare l'avatar senza toccare il codice manualmente. Ha tre schede:
@@ -287,6 +310,7 @@ Ora che le chiavi API sono al sicuro su Cloudflare, **puoi pubblicare il tuo ava
 avatar_ai_cb-01/
 ├── index.html              # l'avatar completo (senza chiavi API)
 ├── audio_sourge.js         # testo di default per la modalità AI e il tasto L
+├── memoria.js              # memoria persistente opzionale (window.AVATAR_MEMORIA)
 ├── avatar_opzioni.html     # editor di configurazione (opzionale)
 └── README.md               # questo file
 ```
@@ -303,6 +327,7 @@ avatar_ai_cb-01/
 - **getUserMedia + AnalyserNode** per il microfono reattivo (analisi locale del volume, nessuna registrazione).
 - **Idle Detection API** (solo Chromium) per rilevare le pause.
 - **Gemini API / Groq API** per la modalità AI, via proxy Cloudflare.
+- **`memoria.js`** (opzionale) caricato come tag `<script>` con parametro anti-cache; il testo viene compattato (`compactMemory`) e aggiunto al prompt di sistema (`memoryBlock`), con tetto di 1000 caratteri.
 - **pdf.js** (CDN jsDelivr, pinnato a `4.0.379`) per estrarre testo dai PDF, caricato lazy solo al primo PDF.
 - **localStorage** per ricordare:
   - master volume (`avatar_master_vol`, persistito)
@@ -326,6 +351,11 @@ avatar_ai_cb-01/
 ### "📖 audio_sourge.js not found"
 - Assicurati che `audio_sourge.js` sia nella **stessa cartella** di `index.html`.
 - Il nome deve essere esattamente `audio_sourge.js` (tutto minuscolo).
+
+### La memoria (`memoria.js`) non viene usata
+- Assicurati che `memoria.js` sia nella **stessa cartella** di `index.html` e che il nome sia esattamente `memoria.js` (tutto minuscolo).
+- Controlla di aver scritto i fatti tra i backtick, senza backtick o `${` nel testo.
+- Salva il file e ricarica `index.html`; se hai un errore di sintassi in `memoria.js`, il file non viene caricato e la memoria resta vuota.
 
 ### Il PDF non viene letto
 - Verifica che sia un PDF **di testo** (non scansionato). Se apri il PDF e puoi selezionare il testo con il mouse, va bene.
