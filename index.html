@@ -2681,6 +2681,44 @@ function drawMicDebug() {
 // AI MODE
 // ============================================================
 let aiContext = ''; let aiContextLoaded = false; let aiHistory = [];
+
+// Memoria persistente: file opzionale memoria.js nella stessa cartella
+// (window.AVATAR_MEMORIA = `...`). Se manca, la memoria resta vuota.
+// Per risparmiare token: testo compattato (spazi doppi e righe vuote tolti,
+// righe duplicate rimosse), etichetta minima e tetto di caratteri.
+const MEMORY_FILE = 'memoria.js';
+const MEMORY_MAX_CHARS = 1000; // ~250-350 token al massimo
+let systemMemoryPromise = null;
+function compactMemory(raw) {
+  if (typeof raw !== 'string') return '';
+  const seen = new Set();
+  let out = raw.replace(/\r/g, '').replace(/[ \t]+/g, ' ')
+    .split('\n').map(l => l.trim()).filter(l => {
+      if (!l || seen.has(l)) return false;
+      seen.add(l); return true;
+    }).join('\n');
+  if (out.length > MEMORY_MAX_CHARS) out = out.slice(0, MEMORY_MAX_CHARS).replace(/\s+\S*$/, '');
+  return out;
+}
+function loadSystemMemory() {
+  if (systemMemoryPromise) return systemMemoryPromise;
+  systemMemoryPromise = new Promise(resolve => {
+    try { delete window.AVATAR_MEMORIA; } catch (e) { window.AVATAR_MEMORIA = undefined; }
+    const sc = document.createElement('script');
+    sc.src = MEMORY_FILE + '?t=' + Date.now();
+    sc.onload = () => {
+      sc.remove();
+      resolve(compactMemory(window.AVATAR_MEMORIA));
+    };
+    sc.onerror = () => { sc.remove(); resolve(''); };
+    document.head.appendChild(sc);
+  });
+  return systemMemoryPromise;
+}
+function memoryBlock(mem) {
+  if (!mem) return '';
+  return `\n\nMEMORIA:\n${mem}`;
+}
 async function loadAiContext() {
   if (aiContextLoaded) return;
   try {
@@ -2726,10 +2764,11 @@ async function askAI(userText) {
   aiProcessing = true; enterState('talking', 0); showSubtitle('…');
   aiHistory.push({ role: 'user', parts: [{ text: userText }] });
   let systemText;
+  const memoryText = memoryBlock(await loadSystemMemory());
   if (aiWithContext && aiContext) {
-    systemText = `Sei un assistente che risponde a domande basandosi esclusivamente sul materiale fornito qui sotto.\nREGOLE: Tono neutro, chiaro e professionale. Rispondi solo in base al materiale.\n--- INIZIO MATERIALE ---\n${aiContext}\n--- FINE MATERIALE ---`;
+    systemText = `Sei un assistente che risponde a domande basandosi esclusivamente sul materiale fornito qui sotto.\nREGOLE: Tono neutro, chiaro e professionale. Rispondi solo in base al materiale.\n--- INIZIO MATERIALE ---\n${aiContext}\n--- FINE MATERIALE ---` + memoryText;
   } else {
-    systemText = getActiveSystemPrompt();
+    systemText = getActiveSystemPrompt() + memoryText;
   }
   try {
     let reply = '';
@@ -2992,9 +3031,9 @@ async function askLiveAI(userText) {
     liveHistory = liveHistory.slice(liveHistory.length - LIVE_MAX_HISTORY);
   }
 
-  let systemText = getActiveSystemPrompt();
+  let systemText = getActiveSystemPrompt() + memoryBlock(await loadSystemMemory());
   if (customAiContext) {
-    systemText = `${getActiveSystemPrompt()}\n\nQuando l'utente chiede informazioni sul documento caricato, basati sul materiale qui sotto:\n--- INIZIO MATERIALE ---\n${customAiContext.slice(0, CONTEXT_MAX_CHARS)}\n--- FINE MATERIALE ---`;
+    systemText += `\n\nQuando l'utente chiede informazioni sul documento caricato, basati sul materiale qui sotto:\n--- INIZIO MATERIALE ---\n${customAiContext.slice(0, CONTEXT_MAX_CHARS)}\n--- FINE MATERIALE ---`;
   }
 
   try {
@@ -3412,9 +3451,9 @@ async function startLiveMode() {
     if (!token) throw new Error('Token effimero mancante nella risposta del Worker');
 
     // 3. Costruisce istruzioni di sistema (include contesto se presente)
-    let systemText = GEMINI_SYSTEM_PROMPT;
+    let systemText = GEMINI_SYSTEM_PROMPT + memoryBlock(await loadSystemMemory());
     if (customAiContext) {
-      systemText = `${GEMINI_SYSTEM_PROMPT}\n\nQuando l'utente chiede informazioni sul documento caricato, basati sul materiale qui sotto:\n--- INIZIO MATERIALE ---\n${customAiContext.slice(0, CONTEXT_MAX_CHARS)}\n--- FINE MATERIALE ---`;
+      systemText += `\n\nQuando l'utente chiede informazioni sul documento caricato, basati sul materiale qui sotto:\n--- INIZIO MATERIALE ---\n${customAiContext.slice(0, CONTEXT_MAX_CHARS)}\n--- FINE MATERIALE ---`;
     }
 
     // 4. Apre WebSocket diretto verso Gemini Live (endpoint vincolato)
