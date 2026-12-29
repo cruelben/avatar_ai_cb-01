@@ -574,6 +574,15 @@ const ZOOM = 1.4;
 const AVATAR_VERSION = 'v1.4.0';
 const PROXY_BASE_URL = 'https://cb01-proxy.cruelben.workers.dev';
 const GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const GEMINI_LIVE_MODEL = 'models/gemini-live-1';
+const GEMINI_LIVE_VOICE = 'Puck';
+const GEMINI_LIVE_TOKEN_PATH = '/gemini/live-token';
+// 'speech' = SpeechRecognition locale + API REST (gratuito, risparmio token)
+// 'gemini-live' = WebSocket nativo Gemini Live (richiede quota Live / billing)
+// 'auto' = prova Gemini Live e ripiega su 'speech' in caso di errore quota (1011)
+const LIVE_ENGINE = 'speech';
+const LIVE_MAX_HISTORY = 6;
+const LIVE_MAX_OUTPUT_TOKENS = 180;
 const GROQ_MODEL = 'openai/gpt-oss-120b';
 const GEMINI_SYSTEM_PROMPT = "Sei CB-01, un avatar da scrivania sarcastico. Rispondi breve, massimo 2-3 frasi. Non essere gentile, sii diretto.";
 
@@ -722,6 +731,7 @@ let masterVolRestartTimer = null;
 masterVolSlider.addEventListener('input', (e) => {
   masterVolume = parseFloat(e.target.value);
   masterVolValue.textContent = Math.round(masterVolume * 100) + '%';
+  if (typeof syncLiveGain === 'function') syncLiveGain();
 
   // salva su localStorage (debounce 300ms per non scrivere a ogni pixel di drag)
   clearTimeout(masterVolSaveTimer);
@@ -752,6 +762,7 @@ masterVolReset.addEventListener('click', (e) => {
   masterVolume = 1.0;
   try { localStorage.setItem('avatar_master_vol', '1'); } catch (err) {}
   refreshMasterVolUI();
+  if (typeof syncLiveGain === 'function') syncLiveGain();
   toast('🔊 master 100%');
   if (isSpeaking && currentSpeechState) {
     clearTimeout(masterVolRestartTimer);
@@ -1120,6 +1131,10 @@ let framesPerSyllable = 8;
 
 function updateMouthAnimation() {
   if (currentMood === 'sleeping') { targetMouthOpen = 0.03 + Math.abs(Math.sin(time * 0.3)) * 0.02; return; }
+  if (liveActive && liveSpeaking && liveOutputLevel > 0.01) {
+    targetMouthOpen = Math.max(0.05, Math.min(1, liveOutputLevel * 4.5));
+    return;
+  }
   if (!isSpeaking) {
     let base = 0.02 + Math.abs(Math.sin(time * 0.6)) * 0.04;
     if (yawnActive > 0) base = Math.max(base, yawnActive * 0.9);
@@ -1157,7 +1172,7 @@ function updateEmotionAnimation() {
     targetEmotion.eyeOpen = 1.1; targetEmotion.browHeight = -3; targetEmotion.mouthCurve = 0.5; targetEmotion.headTilt = 0.02;
   } else if (aiProcessing) {
     const p = emotionParams('pensieroso'); Object.keys(p).forEach(k => targetEmotion[k] = p[k]);
-  } else if (micListening && currentMood === 'awake' && !isSpeaking && activeEmotion === 'neutro') {
+  } else if ((micListening || (liveActive && !liveSpeaking)) && currentMood === 'awake' && !isSpeaking && activeEmotion === 'neutro') {
     targetEmotion.eyeOpen = 1.3; targetEmotion.browHeight = -9; targetEmotion.browAngle = 0.4; targetEmotion.mouthCurve = 0.3; targetEmotion.headTilt = 0.08;
   }
   const speed = currentMood === 'greeting' ? 0.20 : (currentMood === 'sleeping' ? 0.06 : 0.10);
@@ -1354,13 +1369,41 @@ function drawSleepZs() {
 // ============================================================
 const BTN_LAYOUT = {
   marginX: 24, marginY: 24, buttonW: 48, buttonH: 42,
-  gapY: 14, labelGap: 4, labelFontSize: 8, letterFontSize: 16, radius: 7,
-  importWidth: 110, importHeight: 24, importFontSize: 11, fileNameFontSize: 9
+  gapY: 20, labelGap: 6, labelFontSize: 8, letterFontSize: 16, radius: 7,
+  importWidth: 112, importHeight: 24, importFontSize: 11, fileNameFontSize: 9,
+  frameMargin: 25
 };
-const BTN_LABELS = { A: 'ai-context', T: 'ai-text', L: 'read', S: 'subtitle', M: 'mute', N: 'listen' };
+const CIRCADIAN_UI = true;
+const BTN_LABELS = { A: 'ai-context', T: 'ai-text', L: 'read', S: 'subtitle', M: 'mute', N: 'live' };
+const BTN_TOOLTIPS = {
+  A: '[A] AI con contesto (documento)',
+  T: '[T] AI chat libera',
+  L: '[L] Leggi documento ad alta voce',
+  S: '[S] Sottotitoli on/off',
+  M: '[M] Mute audio totale',
+  N: '[N] Dialogo vocale Live',
+  IMPORT: 'Carica / rimuovi file (.txt .js .pdf)',
+  PROVIDER: '[G] Cambia provider AI (Gemini / Groq)'
+};
+
+function getHudStatusColor(theme) {
+  if (muted) return '#ff6655';
+  if (aiProcessing || liveProcessing || liveConnecting) return '#ffbe55';
+  if (liveActive && !liveSpeaking) return '#38e8ff';
+  if (isSpeaking || liveSpeaking) return theme.btnActiveText || '#99ffcc';
+  if (currentMood === 'sleeping') return '#88aa99';
+  return theme.main;
+}
+
+function getHaloRgb(theme) {
+  if (aiProcessing || liveProcessing || liveConnecting) return [255, 185, 75];
+  if (liveActive && !liveSpeaking) return [40, 225, 255];
+  if (muted) return [255, 95, 80];
+  return [theme.haloR, theme.haloG, theme.haloB];
+}
 
 function computeButtons() {
-  const { marginX, marginY, buttonW, buttonH, gapY, radius, importWidth, importHeight } = BTN_LAYOUT;
+  const { marginX, buttonW, buttonH, gapY, radius, importWidth, importHeight, frameMargin } = BTN_LAYOUT;
   const list = [];
   const colHeight = buttonH * 3 + gapY * 2;
   const colTop = (LH - colHeight) / 2;
@@ -1372,7 +1415,26 @@ function computeButtons() {
   ['S', 'M', 'N'].forEach((id, i) => {
     list.push({ id, x: xR, y: colTop + i * (buttonH + gapY), w: buttonW, h: buttonH, label: BTN_LABELS[id], radius });
   });
-  list.push({ id: 'IMPORT', label: '📁 OPEN FILE', x: LW - marginX - importWidth, y: marginY, w: importWidth, h: importHeight, radius });
+  // OPEN FILE allineato dentro la staffa in alto a destra
+  list.push({
+    id: 'IMPORT',
+    label: '📁 OPEN FILE',
+    x: LW - frameMargin - 12 - importWidth,
+    y: frameMargin + 10,
+    w: importWidth,
+    h: importHeight,
+    radius
+  });
+  // Pill cliccabile AI provider in basso a sinistra
+  list.push({
+    id: 'PROVIDER',
+    label: `AI: ${aiProvider.toUpperCase()}`,
+    x: frameMargin + 10,
+    y: LH - frameMargin - 21,
+    w: 96,
+    h: 18,
+    radius: 5
+  });
   return list;
 }
 function hitTestButtons(px, py) {
@@ -1387,7 +1449,7 @@ function buttonIsActive(id) {
   if (id === 'L') return readActive;
   if (id === 'S') return subtitlesOn;
   if (id === 'M') return muted;
-  if (id === 'N') return micEnabled && micState === 'active';
+  if (id === 'N') return liveActive || liveConnecting;
   if (id === 'IMPORT') return customAiContext !== null;
   return false;
 }
@@ -1418,6 +1480,23 @@ function drawCanvasButtons() {
     const active = buttonIsActive(b.id);
     const hover = hoveredButtonId === b.id;
     const isImport = b.id === 'IMPORT';
+    const isProvider = b.id === 'PROVIDER';
+    if (isProvider) {
+      ctx.save();
+      roundRect(b.x, b.y, b.w, b.h, b.radius);
+      ctx.fillStyle = hover ? theme.btnHoverFill : 'rgba(0,0,0,0.28)';
+      ctx.strokeStyle = hover ? theme.btnHoverStroke : theme.btnStroke;
+      ctx.globalAlpha = hover ? 0.95 : 0.6;
+      ctx.lineWidth = 1;
+      ctx.fill(); ctx.stroke();
+      ctx.globalAlpha = hover ? 1 : 0.72;
+      ctx.fillStyle = hover ? theme.labelActive : theme.main;
+      ctx.font = `bold 9px 'Courier New', monospace`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 + 0.5);
+      ctx.restore();
+      return;
+    }
     ctx.save();
     if (active) {
       ctx.fillStyle = theme.btnActiveFill;
@@ -1442,6 +1521,32 @@ function drawCanvasButtons() {
     if (isImport) {
       ctx.font = `bold ${BTN_LAYOUT.importFontSize}px 'Courier New'`;
       ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 + 0.5);
+    } else if (b.id === 'N') {
+      // Icona classica del dialogo live (5 barre waveform verticali animate)
+      const cxBtn = b.x + b.w / 2;
+      const cyBtn = b.y + b.h / 2;
+      const barW = 2.6;
+      const gap = 3.2;
+      const baseHeights = [7, 13, 19, 13, 7];
+      ctx.fillStyle = active ? theme.btnActiveText : (hover ? theme.labelActive : theme.btnText);
+      for (let i = 0; i < 5; i++) {
+        let h = baseHeights[i];
+        if (liveActive && liveSpeaking) {
+          const wave = Math.abs(Math.sin(time * 9 + i * 1.1));
+          const amp = liveUsingSpeech ? 0.85 : (0.45 + liveOutputLevel * 2.2);
+          h = Math.max(5, Math.min(22, 6 + wave * 15 * amp));
+        } else if (liveActive) {
+          const wave = 0.5 + 0.5 * Math.sin(time * 4 + i * 0.9);
+          h = Math.max(5, baseHeights[i] * (0.72 + wave * 0.38));
+        } else if (liveConnecting) {
+          const wave = 0.5 + 0.5 * Math.sin(time * 6 + i * 1.2);
+          h = 5 + wave * 11;
+        }
+        const bx = cxBtn + (i - 2) * (barW + gap) - barW / 2;
+        const by = cyBtn - h / 2;
+        roundRect(bx, by, barW, h, barW / 2);
+        ctx.fill();
+      }
     } else {
       ctx.font = `bold ${BTN_LAYOUT.letterFontSize}px 'Courier New'`;
       ctx.fillText(b.id, b.x + b.w / 2, b.y + b.h / 2 + 0.5);
@@ -1461,14 +1566,51 @@ function drawCanvasButtons() {
     const impBtn = list.find(b => b.id === 'IMPORT');
     if (impBtn) {
       ctx.save();
+      const ctxLen = customAiContext ? customAiContext.length : 0;
+      const kbLabel = ctxLen > 0 ? ` · ${Math.max(1, Math.round(ctxLen / 1024))}KB` : '';
       ctx.font = `${BTN_LAYOUT.fileNameFontSize}px 'Courier New'`;
       ctx.textAlign = 'center'; ctx.textBaseline = 'top';
       ctx.fillStyle = theme.labelActive;
       ctx.shadowBlur = 4; ctx.shadowColor = theme.glow;
       let name = importedFileName;
-      const maxW = impBtn.w;
+      const maxW = impBtn.w - ctx.measureText(kbLabel).width;
       while (name.length > 3 && ctx.measureText(name).width > maxW) name = name.slice(0, -2) + '…';
-      ctx.fillText(name, impBtn.x + impBtn.w / 2, impBtn.y + impBtn.h + 4);
+      ctx.fillText(name + kbLabel, impBtn.x + impBtn.w / 2, impBtn.y + impBtn.h + 4);
+      // Mini barra di riempimento del contesto (rispetto a CONTEXT_MAX_CHARS)
+      const ratio = Math.max(0.04, Math.min(1, ctxLen / CONTEXT_MAX_CHARS));
+      const barY = impBtn.y + impBtn.h + 16;
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      ctx.fillRect(impBtn.x, barY, impBtn.w, 2);
+      ctx.fillStyle = ratio > 0.7 ? '#ffbe55' : theme.main;
+      ctx.fillRect(impBtn.x, barY, impBtn.w * ratio, 2);
+      ctx.restore();
+    }
+  }
+
+  // Tooltip compatto al passaggio del mouse
+  if (hoveredButtonId && BTN_TOOLTIPS[hoveredButtonId]) {
+    const hb = list.find(b => b.id === hoveredButtonId);
+    if (hb) {
+      const tip = BTN_TOOLTIPS[hoveredButtonId];
+      ctx.save();
+      ctx.font = `10px 'Courier New', monospace`;
+      const tw = Math.ceil(ctx.measureText(tip).width) + 14;
+      const th = 20;
+      let tx = hb.x + hb.w + 10;
+      let ty = hb.y + hb.h / 2 - th / 2;
+      if (tx + tw > LW - 10) tx = hb.x - tw - 10;
+      if (tx < 10) tx = Math.max(10, Math.min(LW - tw - 10, hb.x + hb.w / 2 - tw / 2));
+      if (ty < 10) ty = hb.y + hb.h + 8;
+      if (ty + th > LH - 10) ty = hb.y - th - 8;
+      ctx.fillStyle = 'rgba(0, 12, 8, 0.9)';
+      ctx.strokeStyle = theme.btnHoverStroke;
+      ctx.lineWidth = 1;
+      roundRect(tx, ty, tw, th, 5);
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = theme.labelActive;
+      ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillText(tip, tx + 7, ty + th / 2 + 0.5);
       ctx.restore();
     }
   }
@@ -1498,12 +1640,12 @@ function handleButtonClick(id) {
     muted = !muted;
     if (muted) { stopSpeaking(); toast('🔇 muted'); }
     else { toast('🔊 audio on'); }
+    syncLiveGain();
     try { localStorage.setItem('avatar_muted', muted ? '1' : '0'); } catch (err) {}
   } else if (id === 'N') {
-    micEnabled = !micEnabled;
-    try { localStorage.setItem('avatar_mic', micEnabled ? '1' : '0'); } catch (err) {}
-    if (micEnabled) { micAsked = false; startMic(true); toast('🎙 mic on'); }
-    else { stopMic(); toast('🎙 mic off'); }
+    toggleLiveMode();
+  } else if (id === 'PROVIDER') {
+    toggleProvider();
   } else if (id === 'IMPORT') {
     if (customAiContext !== null) {
       customAiContext = null;
@@ -1826,10 +1968,28 @@ function drawAvatar() {
   const intensity = currentMood === 'sleeping' ? 0.04 : (currentMood === 'greeting' ? 0.18 : (isSpeaking ? 0.16 + mouthOpen * 0.12 : 0.075));
 
   ctx.save(); ctx.translate(ox, oy);
+  const [hr, hg, hb] = getHaloRgb(currentTheme);
   const halo = ctx.createRadialGradient(cx, cy, 25, cx, cy, 190 * ZOOM);
-  halo.addColorStop(0, `rgba(${currentTheme.haloR},${currentTheme.haloG},${currentTheme.haloB},${intensity})`);
-  halo.addColorStop(1, `rgba(${currentTheme.haloR},${currentTheme.haloG},${currentTheme.haloB},0)`);
+  halo.addColorStop(0, `rgba(${hr},${hg},${hb},${intensity})`);
+  halo.addColorStop(1, `rgba(${hr},${hg},${hb},0)`);
   ctx.fillStyle = halo; ctx.fillRect(-ox, -oy, LW, LH); ctx.restore();
+
+  // Anello radiale rotante mentre l'AI elabora o la Live si connette
+  if (aiProcessing || liveProcessing || liveConnecting) {
+    ctx.save();
+    ctx.translate(ox + cx, oy + cy);
+    const ringR = 138 * ZOOM;
+    const angle = time * 1.9;
+    ctx.strokeStyle = 'rgba(255, 190, 85, 0.72)';
+    ctx.shadowBlur = 12; ctx.shadowColor = 'rgba(255, 190, 85, 0.6)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.arc(0, 0, ringR, angle, angle + 1.15); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, ringR, angle + Math.PI, angle + Math.PI + 0.85); ctx.stroke();
+    ctx.globalAlpha = 0.22;
+    ctx.setLineDash([3, 7]);
+    ctx.beginPath(); ctx.arc(0, 0, ringR + 8, -angle * 0.6, -angle * 0.6 + Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
 
   const particleIntensity = isSpeaking ? Math.min(1, 0.3 + mouthOpen * 0.7) : (currentMood === 'sleeping' ? 0.02 : (aiProcessing ? 0.18 : 0.10));
   particles.forEach(p => { p.update(particleIntensity); p.draw(); });
@@ -1854,21 +2014,81 @@ function drawAvatar() {
   ctx.save(); ctx.translate(ox, oy); drawSleepZs(); ctx.restore();
 
   ctx.save();
-  const m = 25, l = 23, R = LW - m, B = LH - m;
+  const m = BTN_LAYOUT.frameMargin, l = 23, R = LW - m, B = LH - m;
   drawCyberLine(m, m + l, m, m, 0.85, currentTheme.main); drawCyberLine(m, m, m + l, m, 0.85, currentTheme.main);
   drawCyberLine(R - l, m, R, m, 0.85, currentTheme.main); drawCyberLine(R, m, R, m + l, 0.85, currentTheme.main);
   drawCyberLine(m, B - l, m, B, 0.85, currentTheme.main); drawCyberLine(m, B, m + l, B, 0.85, currentTheme.main);
   drawCyberLine(R - l, B, R, B, 0.85, currentTheme.main); drawCyberLine(R, B - l, R, B, 0.85, currentTheme.main);
 
+  // Header in alto a sinistra: pallino stato + CB-01 + orologio minimale HH:MM
+  const statusCol = getHudStatusColor(currentTheme);
+  const pulse = (aiProcessing || liveProcessing || liveConnecting || liveActive || isSpeaking)
+    ? (0.55 + 0.45 * Math.sin(time * 5))
+    : 0.9;
+  ctx.save();
+  ctx.globalAlpha = pulse;
+  ctx.fillStyle = statusCol;
+  ctx.shadowBlur = 10; ctx.shadowColor = statusCol;
+  ctx.beginPath(); ctx.arc(m + 18, m + 16, 3.2, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+
+  const nowDt = new Date();
+  const hhmm = String(nowDt.getHours()).padStart(2, '0') + ':' + String(nowDt.getMinutes()).padStart(2, '0');
   ctx.shadowBlur = 8; ctx.shadowColor = currentTheme.glow; ctx.fillStyle = currentTheme.main; ctx.font = '11px monospace';
-  ctx.textAlign = 'left'; ctx.fillText('CB-01', m + 14, m + 20);
-  ctx.globalAlpha = 0.5; ctx.font = '9px monospace';
-  ctx.fillText(`AI: ${aiProvider.toUpperCase()}`, m + 14, B - 10);
+  ctx.textAlign = 'left'; ctx.fillText(`CB-01`, m + 27, m + 20);
+  ctx.globalAlpha = 0.55; ctx.font = '10px monospace';
+  ctx.fillText(`· ${hhmm}`, m + 66, m + 20);
   ctx.globalAlpha = 1;
+
+  // Oscilloscopio discreto sul bordo inferiore (reattivo a Live / voce)
+  const oscStart = m + 122, oscEnd = R - 108;
+  if (oscEnd - oscStart > 60) {
+    const oscY = B - 12;
+    const oscActive = isSpeaking || liveSpeaking || liveActive;
+    ctx.save();
+    ctx.beginPath();
+    const steps = 40;
+    for (let i = 0; i <= steps; i++) {
+      const tNorm = i / steps;
+      const px = oscStart + (oscEnd - oscStart) * tNorm;
+      const env = Math.sin(Math.PI * tNorm);
+      let amp = 0;
+      if (isSpeaking || liveSpeaking) {
+        amp = (3.5 + mouthOpen * 6.5) * env * Math.sin(time * 12 + tNorm * 18);
+      } else if (liveActive) {
+        amp = 2.6 * env * Math.sin(time * 5 + tNorm * 11);
+      }
+      const py = oscY + amp;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.strokeStyle = oscActive ? statusCol : currentTheme.main;
+    ctx.globalAlpha = oscActive ? 0.65 : 0.16;
+    ctx.lineWidth = oscActive ? 1.4 : 1;
+    ctx.shadowBlur = oscActive ? 6 : 0;
+    ctx.shadowColor = statusCol;
+    ctx.stroke();
+    ctx.restore();
+  }
+
   ctx.textAlign = 'right';
-  const label = aiMode ? (aiProcessing ? 'AI THINKING' : (aiWithContext ? 'AI CONTEXT' : 'AI MODE')) : (currentMood === 'sleeping' ? 'ZzZ' : (isSpeaking ? 'VOICE ACTIVE' : (currentMood === 'awake' ? (micListening ? 'LISTENING' : 'IDLE') : (currentMood === 'greeting' ? 'HELLO' : 'IDLE'))));
+  const label = liveConnecting ? 'LIVE...' : (liveActive ? (liveSpeaking ? 'LIVE SPEAK' : 'LIVE') : (aiMode ? (aiProcessing ? 'AI THINKING' : (aiWithContext ? 'AI CONTEXT' : 'AI MODE')) : (currentMood === 'sleeping' ? 'ZzZ' : (isSpeaking ? 'VOICE ACTIVE' : (currentMood === 'awake' ? (micListening ? 'LISTENING' : 'IDLE') : (currentMood === 'greeting' ? 'HELLO' : 'IDLE'))))));
+  ctx.fillStyle = statusCol;
   ctx.fillText(label, R - 14, B - 9);
   ctx.restore();
+
+  // Atmosfera circadiana morbida (sera/notte 21:00–06:59)
+  if (CIRCADIAN_UI) {
+    const hr = nowDt.getHours();
+    if (hr >= 21 || hr < 7) {
+      ctx.save();
+      const nightGrad = ctx.createRadialGradient(LW / 2, LH / 2, Math.min(LW, LH) * 0.25, LW / 2, LH / 2, Math.max(LW, LH) * 0.72);
+      nightGrad.addColorStop(0, 'rgba(0,0,0,0)');
+      nightGrad.addColorStop(1, 'rgba(0,0,0,0.22)');
+      ctx.fillStyle = nightGrad;
+      ctx.fillRect(0, 0, LW, LH);
+      ctx.restore();
+    }
+  }
 
   drawCanvasButtons();
   drawMicDebug();
@@ -2168,7 +2388,7 @@ async function startReading() {
 // INTERACTION
 // ============================================================
 function handleInteraction(clickX, clickY) {
-  if (aiMode) return;
+  if (aiMode || liveActive || liveConnecting) return;
   startIdleDetection();
   if (micEnabled) startMic(false);
   if (!audioUnlocked) { initAudioContext(); if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume(); audioUnlocked = true; }
@@ -2222,7 +2442,7 @@ const BREAK_LEVELS = [
   [ m => `ok, io ti ho avvisato`, m => `fai come vuoi, sono ${m} minuti, ma poi non lamentarti` ]
 ];
 const WELCOME_PHRASES = { paused: ["bravo, finalmente hai staccato", "così mi piaci, hai fatto la pausa"], short: ["ce l'hai fatta a staccare", "ben tornato"], mid: ["finalmente, ti aspettavo", "ti eri perso?"], long: ["dov'eri finito?", "ero quasi preoccupato"] };
-let workStart = Date.now(); let lastTick = Date.now(); let nextBreakAt = workStart + BREAK_CONFIG.firstAfterMs; let breakCount = 0; let idleDetectorOk = false; let idleSince = null; let welcomePending = null; let lastWelcomeAt = 0;
+let workStart = Date.now(); let lastTick = Date.now(); let nextBreakAt = workStart + BREAK_CONFIG.firstAfterMs; let breakCount = 0; let idleDetectorOk = false; let idleDetectorAsked = false; let idleSince = null; let welcomePending = null; let lastWelcomeAt = 0;
 function pickFrom(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
 function resetWork() { workStart = Date.now(); nextBreakAt = workStart + BREAK_CONFIG.firstAfterMs; breakCount = 0; }
 function pickWelcome(mins, hadWarning) { if (hadWarning) return pickFrom(WELCOME_PHRASES.paused); if (mins < 15) return pickFrom(WELCOME_PHRASES.short); if (mins < 60) return pickFrom(WELCOME_PHRASES.mid); return pickFrom(WELCOME_PHRASES.long); }
@@ -2230,7 +2450,12 @@ function registerAbsence(awayMs) { const hadWarning = breakCount > 0; resetWork(
 function nearScheduledEvent() { const now = Date.now(); const d = new Date(); for (const ev of SCHEDULED_EVENTS) { if (ev.active === false) continue; const t = new Date(d.getFullYear(), d.getMonth(), d.getDate(), ev.h, ev.m, 0).getTime(); const diff = t - now; if (diff < BREAK_CONFIG.avoidBeforeEventMs && diff > -BREAK_CONFIG.avoidAfterEventMs) return true; } return false; }
 function cannotSpeakReason() { if (!audioUnlocked) return 'audio not unlocked (tap once)'; if (document.hidden) return 'page hidden'; if (currentMood === 'talking') return 'already talking'; if (currentMood === 'sleeping') return 'sleeping'; if (nearScheduledEvent()) return 'near a scheduled event'; return ''; }
 function canSpeakNow() { return !cannotSpeakReason(); }
-async function startIdleDetection() { if (!('IdleDetector' in window) || idleDetectorOk) return; try { if (await IdleDetector.requestPermission() !== 'granted') return; const det = new IdleDetector(); det.addEventListener('change', () => { const away = det.userState === 'idle' || det.screenState === 'locked'; if (away && idleSince === null) { idleSince = Date.now() - (det.screenState === 'locked' ? 0 : BREAK_CONFIG.idleThresholdMs); } else if (!away && idleSince !== null) { const awayMs = Date.now() - idleSince; idleSince = null; registerAbsence(awayMs); } }); await det.start({ threshold: BREAK_CONFIG.idleThresholdMs }); idleDetectorOk = true; } catch (e) {} }
+async function startIdleDetection() {
+  if (!('IdleDetector' in window) || idleDetectorOk || idleDetectorAsked) return;
+  if (location.protocol === 'file:') { idleDetectorAsked = true; return; }
+  idleDetectorAsked = true;
+  try { if (await IdleDetector.requestPermission() !== 'granted') return; const det = new IdleDetector(); det.addEventListener('change', () => { const away = det.userState === 'idle' || det.screenState === 'locked'; if (away && idleSince === null) { idleSince = Date.now() - (det.screenState === 'locked' ? 0 : BREAK_CONFIG.idleThresholdMs); } else if (!away && idleSince !== null) { const awayMs = Date.now() - idleSince; idleSince = null; registerAbsence(awayMs); } }); await det.start({ threshold: BREAK_CONFIG.idleThresholdMs }); idleDetectorOk = true; } catch (e) {}
+}
 function checkBreak() {
   if (aiMode) return;
   const now = Date.now();
@@ -2385,6 +2610,7 @@ async function askAI(userText) {
   }
 }
 async function enterAiMode(withContext) {
+  if (liveActive || liveConnecting) stopLiveMode(true);
   if (aiMode) exitAiMode(true);
   aiMode = true; aiWithContext = !!withContext;
   stopSpeaking(); stopMic();
@@ -2419,6 +2645,669 @@ function openAiTextInput() {
   wrap.appendChild(input); document.body.appendChild(wrap); input.focus();
 }
 function closeAiTextInput() { aiTextInputOpen = false; const el = document.getElementById('ai-input-wrap'); if (el) el.remove(); }
+
+// ============================================================
+// GEMINI LIVE API — Dialogo vocale bidirezionale (tasto N)
+// Richiede rotta POST /gemini/live-token sul Worker Cloudflare
+// (vedi cloudflare-worker.js).
+// ============================================================
+let liveWs = null;
+let liveActive = false;
+let liveConnecting = false;
+let liveSpeaking = false;
+let liveOutputLevel = 0;
+let liveInputCtx = null;
+let liveInputStream = null;
+let liveInputSource = null;
+let liveWorkletNode = null;
+let liveScriptNode = null;
+let livePlaybackCtx = null;
+let liveGainNode = null;
+let liveNextPlayTime = 0;
+let liveActiveSources = new Set();
+let liveTranscript = '';
+let liveSpeakingResetTimer = null;
+let liveUsingSpeech = false;
+let liveRecognition = null;
+let liveHistory = [];
+let liveProcessing = false;
+let liveRestartTimer = null;
+let liveShouldResumeListen = false;
+let liveEchoCooldownUntil = 0;
+
+function getSpeechRecognitionCtor() {
+  return window.SpeechRecognition || window.webkitSpeechRecognition || null;
+}
+
+function stopLiveSpeechRecognition() {
+  clearTimeout(liveRestartTimer);
+  liveRestartTimer = null;
+  liveShouldResumeListen = false;
+  if (liveRecognition) {
+    const rec = liveRecognition;
+    liveRecognition = null;
+    try { rec.onresult = null; rec.onerror = null; rec.onend = null; rec.abort(); } catch (e) {}
+  }
+}
+
+function scheduleLiveListenRestart(delayMs = 220) {
+  clearTimeout(liveRestartTimer);
+  liveRestartTimer = setTimeout(() => {
+    if (liveActive && liveUsingSpeech && !liveRecognition) {
+      startLiveSpeechRecognition();
+    }
+  }, delayMs);
+}
+
+function startLiveSpeechRecognition() {
+  if (!liveActive || !liveUsingSpeech || liveRecognition) return;
+  const Ctor = getSpeechRecognitionCtor();
+  if (!Ctor) {
+    toast('⚠ SpeechRecognition non supportato in questo browser', true);
+    stopLiveMode(true);
+    return;
+  }
+
+  const rec = new Ctor();
+  rec.lang = 'it-IT';
+  rec.continuous = true;
+  rec.interimResults = true;
+  rec.maxAlternatives = 1;
+  liveRecognition = rec;
+  liveShouldResumeListen = true;
+
+  rec.onresult = (event) => {
+    if (liveRecognition !== rec || !liveActive || !liveUsingSpeech) return;
+    // Anti-eco software: mantiene viva la sessione senza chiudere/riaprire il microfono
+    if (liveSpeaking || isSpeaking || liveProcessing || Date.now() < liveEchoCooldownUntil) return;
+
+    let interim = '';
+    let finalText = '';
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const res = event.results[i];
+      const txt = res[0] ? res[0].transcript : '';
+      if (res.isFinal) finalText += txt + ' ';
+      else interim += txt;
+    }
+
+    if (interim.trim() && subtitlesOn) {
+      showSubtitle('🎤 ' + interim.trim());
+    }
+
+    const cleaned = finalText.trim();
+    if (cleaned) {
+      askLiveAI(cleaned);
+    }
+  };
+
+  rec.onerror = (event) => {
+    if (liveRecognition !== rec) return;
+    const err = event.error;
+    if (err === 'not-allowed' || err === 'service-not-allowed') {
+      toast('⚠ Permesso microfono negato per Live', true);
+      stopLiveMode(true);
+      return;
+    }
+    if (err === 'no-speech' || err === 'aborted') return;
+    console.warn('Live SpeechRecognition error:', err);
+  };
+
+  rec.onend = () => {
+    if (liveRecognition === rec) liveRecognition = null;
+    if (liveActive && liveUsingSpeech && liveShouldResumeListen) {
+      if (location.protocol === 'file:') {
+        // Su file:// Chrome non ricorda il permesso microfono: evita popup ripetuti
+        stopLiveMode(true);
+        toast('🎙 Sessione Live terminata — premi N per riprendere');
+      } else {
+        scheduleLiveListenRestart(300);
+      }
+    }
+  };
+
+  try {
+    rec.start();
+  } catch (e) {
+    console.warn('SpeechRecognition start retry:', e);
+    if (location.protocol !== 'file:') {
+      scheduleLiveListenRestart(450);
+    }
+  }
+}
+
+async function askLiveAI(userText) {
+  if (!liveActive || !liveUsingSpeech || liveProcessing) return;
+  liveProcessing = true;
+  if (subtitlesOn) showSubtitle('…');
+  enterState('talking', 0);
+
+  liveHistory.push({ role: 'user', parts: [{ text: userText }] });
+  if (liveHistory.length > LIVE_MAX_HISTORY) {
+    liveHistory = liveHistory.slice(liveHistory.length - LIVE_MAX_HISTORY);
+  }
+
+  let systemText = GEMINI_SYSTEM_PROMPT;
+  if (customAiContext) {
+    systemText = `${GEMINI_SYSTEM_PROMPT}\n\nQuando l'utente chiede informazioni sul documento caricato, basati sul materiale qui sotto:\n--- INIZIO MATERIALE ---\n${customAiContext.slice(0, CONTEXT_MAX_CHARS)}\n--- FINE MATERIALE ---`;
+  }
+
+  try {
+    let reply = '';
+    if (aiProvider === 'groq') {
+      const url = `${PROXY_BASE_URL}/groq/openai/v1/chat/completions`;
+      const messages = [
+        { role: 'system', content: systemText },
+        ...liveHistory.map(msg => ({ role: msg.role === 'model' ? 'assistant' : 'user', content: msg.parts[0].text }))
+      ];
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: GROQ_MODEL, messages, temperature: 0.7, max_tokens: LIVE_MAX_OUTPUT_TOKENS })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error?.message || 'Groq API error');
+      reply = data.choices[0].message.content;
+    } else {
+      const url = `${PROXY_BASE_URL}/gemini/v1beta/models/${GEMINI_MODEL}:generateContent`;
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          system_instruction: { parts: [{ text: systemText }] },
+          contents: liveHistory,
+          generationConfig: { temperature: 0.7, maxOutputTokens: LIVE_MAX_OUTPUT_TOKENS }
+        })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error?.message || 'Gemini API error');
+      reply = data.candidates[0].content.parts[0].text;
+    }
+
+    if (!liveActive || !liveUsingSpeech) {
+      liveProcessing = false;
+      return;
+    }
+
+    liveHistory.push({ role: 'model', parts: [{ text: reply }] });
+    if (liveHistory.length > LIVE_MAX_HISTORY) {
+      liveHistory = liveHistory.slice(liveHistory.length - LIVE_MAX_HISTORY);
+    }
+
+    liveProcessing = false;
+    const liveVol = customAiContext ? SPEECH_VOLUME_CONFIG.aiContextVolume : SPEECH_VOLUME_CONFIG.aiNoContextVolume;
+    liveSpeaking = true;
+    liveOutputLevel = 0; // usa animazione sillabica di speakText invece di aprire fissa la bocca
+    speakText(reply, liveVol, () => {
+      liveSpeaking = false;
+      liveOutputLevel = 0;
+      liveEchoCooldownUntil = Date.now() + 450;
+      if (liveActive && liveUsingSpeech) {
+        enterState('awake', 0);
+        if (!liveRecognition && location.protocol !== 'file:') {
+          scheduleLiveListenRestart(280);
+        }
+      }
+    });
+  } catch (err) {
+    liveProcessing = false;
+    liveHistory.pop();
+    console.error('Live REST AI error:', err);
+    if (liveActive && liveUsingSpeech) {
+      toast('⚠ ' + (err.message || 'Errore risposta Live'), true);
+      showSubtitle('⚠ ' + (err.message || 'Errore'));
+      hideSubtitle(2500);
+      enterState('awake', 0);
+      liveEchoCooldownUntil = Date.now() + 500;
+      if (!liveRecognition && location.protocol !== 'file:') {
+        scheduleLiveListenRestart(900);
+      }
+    }
+  }
+}
+
+function startLiveSpeechMode() {
+  if (!PROXY_BASE_URL || PROXY_BASE_URL.includes('IL_TUO_INDIRIZZO')) {
+    toast('🔑 configura PROXY_BASE_URL', true);
+    return;
+  }
+  const Ctor = getSpeechRecognitionCtor();
+  if (!Ctor) {
+    toast('⚠ SpeechRecognition non supportato (usa Chrome o Edge)', true);
+    return;
+  }
+  if (aiMode) exitAiMode(true);
+  stopSpeaking();
+  stopMic();
+  if (currentMood === 'sleeping') wakeFromMicrosleep();
+  enterState('awake', 0);
+
+  liveUsingSpeech = true;
+  liveActive = true;
+  liveConnecting = false;
+  liveProcessing = false;
+  liveSpeaking = false;
+  liveOutputLevel = 0;
+  liveHistory = [];
+  liveTranscript = '';
+
+  const engineLabel = aiProvider === 'groq' ? 'Groq' : GEMINI_MODEL;
+  toast(`🎙 LIVE attivo (${engineLabel}) — parla pure`);
+  startLiveSpeechRecognition();
+}
+
+function syncLiveGain() {
+  if (!liveGainNode || !livePlaybackCtx) return;
+  const target = muted ? 0 : Math.max(0, Math.min(3, masterVolume));
+  try {
+    liveGainNode.gain.setTargetAtTime(target, livePlaybackCtx.currentTime, 0.02);
+  } catch (e) {
+    liveGainNode.gain.value = target;
+  }
+}
+
+function bytesToBase64(bytes) {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(b64) {
+  const binary = atob(b64);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+function downsampleToInt16PCM(float32Buffer, inputSampleRate, targetSampleRate) {
+  if (inputSampleRate === targetSampleRate) {
+    const out = new Int16Array(float32Buffer.length);
+    for (let i = 0; i < float32Buffer.length; i++) {
+      const s = Math.max(-1, Math.min(1, float32Buffer[i]));
+      out[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+    }
+    return out;
+  }
+  const ratio = inputSampleRate / targetSampleRate;
+  const newLength = Math.round(float32Buffer.length / ratio);
+  const out = new Int16Array(newLength);
+  let offsetResult = 0;
+  let offsetBuffer = 0;
+  while (offsetResult < newLength) {
+    const nextOffsetBuffer = Math.round((offsetResult + 1) * ratio);
+    let accum = 0, count = 0;
+    for (let i = offsetBuffer; i < nextOffsetBuffer && i < float32Buffer.length; i++) {
+      accum += float32Buffer[i];
+      count++;
+    }
+    const sample = count > 0 ? Math.max(-1, Math.min(1, accum / count)) : 0;
+    out[offsetResult] = sample < 0 ? sample * 0x8000 : sample * 0x7FFF;
+    offsetResult++;
+    offsetBuffer = nextOffsetBuffer;
+  }
+  return out;
+}
+
+function sendLivePcmChunk(int16Data) {
+  if (!liveWs || liveWs.readyState !== WebSocket.OPEN || !liveActive) return;
+  // Evita l'eco: non invia il microfono mentre CB-01 parla con speechSynthesis
+  if (isSpeaking) return;
+  const bytes = new Uint8Array(int16Data.buffer, int16Data.byteOffset, int16Data.byteLength);
+  const payload = {
+    realtimeInput: {
+      audio: {
+        mimeType: 'audio/pcm;rate=16000',
+        data: bytesToBase64(bytes)
+      }
+    }
+  };
+  try { liveWs.send(JSON.stringify(payload)); } catch (e) {}
+}
+
+function stopLivePlayback() {
+  for (const src of liveActiveSources) {
+    try { src.stop(); } catch (e) {}
+  }
+  liveActiveSources.clear();
+  if (livePlaybackCtx) liveNextPlayTime = livePlaybackCtx.currentTime;
+  liveSpeaking = false;
+  liveOutputLevel = 0;
+  clearTimeout(liveSpeakingResetTimer);
+}
+
+function playLivePcm24k(base64Data) {
+  if (!livePlaybackCtx || !liveGainNode) return;
+  if (livePlaybackCtx.state === 'suspended') livePlaybackCtx.resume().catch(() => {});
+
+  const bytes = base64ToBytes(base64Data);
+  const sampleCount = Math.floor(bytes.byteLength / 2);
+  if (sampleCount <= 0) return;
+
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const float32 = new Float32Array(sampleCount);
+  let sumSq = 0;
+  for (let i = 0; i < sampleCount; i++) {
+    const val = view.getInt16(i * 2, true) / 32768;
+    float32[i] = val;
+    sumSq += val * val;
+  }
+  const rms = Math.sqrt(sumSq / sampleCount);
+  liveOutputLevel = lerp(liveOutputLevel, Math.min(1, rms * 1.4), 0.65);
+
+  const audioBuffer = livePlaybackCtx.createBuffer(1, sampleCount, 24000);
+  audioBuffer.getChannelData(0).set(float32);
+
+  const source = livePlaybackCtx.createBufferSource();
+  source.buffer = audioBuffer;
+  source.connect(liveGainNode);
+
+  const now = livePlaybackCtx.currentTime;
+  const startAt = Math.max(now + 0.015, liveNextPlayTime);
+  liveNextPlayTime = startAt + audioBuffer.duration;
+  liveActiveSources.add(source);
+  liveSpeaking = true;
+
+  source.onended = () => {
+    liveActiveSources.delete(source);
+    if (liveActiveSources.size === 0) {
+      clearTimeout(liveSpeakingResetTimer);
+      liveSpeakingResetTimer = setTimeout(() => {
+        if (liveActiveSources.size === 0) {
+          liveSpeaking = false;
+          liveOutputLevel = 0;
+        }
+      }, 120);
+    }
+  };
+  source.start(startAt);
+}
+
+async function startLiveMicCapture() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    throw new Error('Microfono non supportato (serve HTTPS o localhost)');
+  }
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: {
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+      channelCount: 1
+    }
+  });
+  liveInputStream = stream;
+  liveInputCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (liveInputCtx.state === 'suspended') await liveInputCtx.resume();
+  liveInputSource = liveInputCtx.createMediaStreamSource(stream);
+  const inputRate = liveInputCtx.sampleRate;
+
+  // Preferisce AudioWorklet; fallback a ScriptProcessorNode se non disponibile
+  if (liveInputCtx.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
+    const processorCode = `
+      class LivePcmProcessor extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          this.buf = [];
+          this.chunkSize = 2048;
+        }
+        process(inputs) {
+          const input = inputs[0];
+          if (!input || !input[0]) return true;
+          const ch = input[0];
+          for (let i = 0; i < ch.length; i++) this.buf.push(ch[i]);
+          while (this.buf.length >= this.chunkSize) {
+            const slice = new Float32Array(this.buf.splice(0, this.chunkSize));
+            this.port.postMessage(slice, [slice.buffer]);
+          }
+          return true;
+        }
+      }
+      registerProcessor('live-pcm-processor', LivePcmProcessor);
+    `;
+    const blob = new Blob([processorCode], { type: 'application/javascript' });
+    const url = URL.createObjectURL(blob);
+    try {
+      await liveInputCtx.audioWorklet.addModule(url);
+      liveWorkletNode = new AudioWorkletNode(liveInputCtx, 'live-pcm-processor');
+      liveWorkletNode.port.onmessage = (ev) => {
+        if (!liveActive) return;
+        const pcm = downsampleToInt16PCM(ev.data, inputRate, 16000);
+        sendLivePcmChunk(pcm);
+      };
+      liveInputSource.connect(liveWorkletNode);
+      const silentGain = liveInputCtx.createGain();
+      silentGain.gain.value = 0;
+      liveWorkletNode.connect(silentGain);
+      silentGain.connect(liveInputCtx.destination);
+      return;
+    } catch (e) {
+      console.warn('AudioWorklet non disponibile, uso ScriptProcessor fallback:', e);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  liveScriptNode = liveInputCtx.createScriptProcessor(2048, 1, 1);
+  liveScriptNode.onaudioprocess = (ev) => {
+    if (!liveActive) return;
+    const ch = ev.inputBuffer.getChannelData(0);
+    const pcm = downsampleToInt16PCM(ch, inputRate, 16000);
+    sendLivePcmChunk(pcm);
+  };
+  liveInputSource.connect(liveScriptNode);
+  const silentGain = liveInputCtx.createGain();
+  silentGain.gain.value = 0;
+  liveScriptNode.connect(silentGain);
+  silentGain.connect(liveInputCtx.destination);
+}
+
+async function handleLiveMessage(rawData) {
+  let text = '';
+  if (typeof rawData === 'string') text = rawData;
+  else if (rawData instanceof Blob) text = await rawData.text();
+  else return;
+
+  let msg;
+  try { msg = JSON.parse(text); } catch (e) { return; }
+
+  if (msg.setupComplete) {
+    liveActive = true;
+    liveConnecting = false;
+    try {
+      await startLiveMicCapture();
+      toast('🎙 LIVE attivo — parla pure');
+    } catch (err) {
+      toast('⚠ Microfono Live: ' + err.message, true);
+      stopLiveMode(true);
+    }
+    return;
+  }
+
+  const sc = msg.serverContent;
+  if (!sc) return;
+
+  if (sc.interrupted) {
+    stopLivePlayback();
+    stopSpeaking();
+    liveTranscript = '';
+    hideSubtitle(150);
+  }
+
+  if (sc.outputTranscription && sc.outputTranscription.text) {
+    liveTranscript += sc.outputTranscription.text;
+    if (subtitlesOn) showSubtitle(liveTranscript.trim());
+  }
+
+  if (sc.modelTurn && Array.isArray(sc.modelTurn.parts)) {
+    for (const part of sc.modelTurn.parts) {
+      if (part.text) {
+        liveTranscript += part.text;
+        if (subtitlesOn) showSubtitle(liveTranscript.trim());
+      }
+    }
+  }
+
+  if (sc.turnComplete) {
+    const reply = liveTranscript.trim();
+    liveTranscript = '';
+    if (reply) {
+      const liveVol = customAiContext ? SPEECH_VOLUME_CONFIG.aiContextVolume : SPEECH_VOLUME_CONFIG.aiNoContextVolume;
+      liveSpeaking = true;
+      speakText(reply, liveVol, () => {
+        liveSpeaking = false;
+        liveOutputLevel = 0;
+      });
+    } else {
+      hideSubtitle(1500);
+    }
+  }
+}
+
+async function startLiveMode() {
+  if (liveActive || liveConnecting) return;
+  if (LIVE_ENGINE === 'speech') {
+    startLiveSpeechMode();
+    return;
+  }
+  if (!PROXY_BASE_URL || PROXY_BASE_URL.includes('IL_TUO_INDIRIZZO')) {
+    toast('🔑 configura PROXY_BASE_URL', true);
+    return;
+  }
+
+  if (aiMode) exitAiMode(true);
+  stopSpeaking();
+  stopMic();
+  if (currentMood === 'sleeping') wakeFromMicrosleep();
+  enterState('awake', 0);
+
+  liveConnecting = true;
+  liveTranscript = '';
+  toast('🎙 connessione Gemini Live…');
+
+  try {
+    // 1. Prepara AudioContext di riproduzione (nel gesto utente per sbloccare l'audio)
+    livePlaybackCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 24000 });
+    if (livePlaybackCtx.state === 'suspended') await livePlaybackCtx.resume();
+    liveGainNode = livePlaybackCtx.createGain();
+    liveGainNode.connect(livePlaybackCtx.destination);
+    syncLiveGain();
+    liveNextPlayTime = livePlaybackCtx.currentTime;
+
+    // 2. Richiede ephemeral token al Cloudflare Worker
+    const tokenRes = await fetch(`${PROXY_BASE_URL}${GEMINI_LIVE_TOKEN_PATH}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: GEMINI_LIVE_MODEL })
+    });
+    const tokenData = await tokenRes.json().catch(() => ({}));
+    if (!tokenRes.ok) {
+      throw new Error(tokenData.error?.message || `Errore Worker Live (${tokenRes.status})`);
+    }
+    const token = tokenData.name || tokenData.token;
+    if (!token) throw new Error('Token effimero mancante nella risposta del Worker');
+
+    // 3. Costruisce istruzioni di sistema (include contesto se presente)
+    let systemText = GEMINI_SYSTEM_PROMPT;
+    if (customAiContext) {
+      systemText = `${GEMINI_SYSTEM_PROMPT}\n\nQuando l'utente chiede informazioni sul documento caricato, basati sul materiale qui sotto:\n--- INIZIO MATERIALE ---\n${customAiContext.slice(0, CONTEXT_MAX_CHARS)}\n--- FINE MATERIALE ---`;
+    }
+
+    // 4. Apre WebSocket diretto verso Gemini Live (endpoint vincolato)
+    const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token=${encodeURIComponent(token)}`;
+    const ws = new WebSocket(wsUrl);
+    liveWs = ws;
+
+    ws.onopen = () => {
+      if (liveWs !== ws) return;
+      const setupMsg = {
+        setup: {
+          model: GEMINI_LIVE_MODEL,
+          generationConfig: {
+            responseModalities: ['AUDIO']
+          },
+          systemInstruction: {
+            parts: [{ text: systemText }]
+          },
+          inputAudioTranscription: {},
+          outputAudioTranscription: {}
+        }
+      };
+      ws.send(JSON.stringify(setupMsg));
+    };
+
+    ws.onmessage = (ev) => {
+      if (liveWs !== ws) return;
+      handleLiveMessage(ev.data);
+    };
+
+    ws.onerror = () => {
+      if (liveWs !== ws) return;
+      console.error('Gemini Live WebSocket error');
+    };
+
+    ws.onclose = (ev) => {
+      if (liveWs !== ws) return;
+      const wasActive = liveActive || liveConnecting;
+      const code = ev.code;
+      const reason = ev.reason;
+      stopLiveMode(true);
+      if (wasActive && code !== 1000) {
+        if (LIVE_ENGINE === 'auto' && code === 1011) {
+          toast('↪ Quota Live esaurita, passo alla modalità vocale REST', false);
+          startLiveSpeechMode();
+          return;
+        }
+        toast(`⚠ LIVE chiuso (${code}${reason ? ': ' + reason : ''})`, true);
+      }
+    };
+  } catch (err) {
+    console.error('startLiveMode error:', err);
+    stopLiveMode(true);
+    toast('⚠ ' + (err.message || 'Errore connessione Live'), true);
+  }
+}
+
+function stopLiveMode(silent) {
+  const wasOn = liveActive || liveConnecting || !!liveWs || liveUsingSpeech;
+  liveActive = false;
+  liveConnecting = false;
+  liveUsingSpeech = false;
+  liveProcessing = false;
+  liveSpeaking = false;
+  liveOutputLevel = 0;
+  liveHistory = [];
+  liveTranscript = '';
+
+  stopLiveSpeechRecognition();
+
+  const ws = liveWs;
+  liveWs = null;
+  if (ws) {
+    try { ws.onclose = null; ws.onerror = null; ws.onmessage = null; ws.close(1000, 'user stop'); } catch (e) {}
+  }
+
+  stopLivePlayback();
+  stopSpeaking();
+
+  if (liveWorkletNode) { try { liveWorkletNode.disconnect(); } catch (e) {} liveWorkletNode = null; }
+  if (liveScriptNode) { try { liveScriptNode.disconnect(); } catch (e) {} liveScriptNode = null; }
+  if (liveInputSource) { try { liveInputSource.disconnect(); } catch (e) {} liveInputSource = null; }
+  if (liveInputStream) { liveInputStream.getTracks().forEach(t => t.stop()); liveInputStream = null; }
+  if (liveInputCtx) { try { liveInputCtx.close(); } catch (e) {} liveInputCtx = null; }
+  if (livePlaybackCtx) { try { livePlaybackCtx.close(); } catch (e) {} livePlaybackCtx = null; }
+  liveGainNode = null;
+
+  hideSubtitle(200);
+  if (wasOn && micEnabled && !aiMode) startMic(false);
+  if (wasOn && !silent) toast('🎙 LIVE off');
+}
+
+function toggleLiveMode() {
+  if (liveActive || liveConnecting) stopLiveMode(false);
+  else startLiveMode();
+}
 
 // ============================================================
 // MENU
@@ -2564,6 +3453,7 @@ document.addEventListener('keydown', (e) => {
   masterVolume = 1.0;
   try { localStorage.setItem('avatar_master_vol', '1'); } catch (err) {}
   if (masterVolPanel.classList.contains('show')) refreshMasterVolUI();
+  syncLiveGain();
   toast('🔊 master 100%');
   if (isSpeaking && currentSpeechState) {
     clearTimeout(masterVolRestartTimer);
@@ -2584,6 +3474,7 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('keydown', (e) => {
   if (isTypingInField()) return; if ((e.key !== 'm' && e.key !== 'M') || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
   muted = !muted; if (muted) { stopSpeaking(); toast('🔇 muted'); } else { toast('🔊 audio on'); }
+  syncLiveGain();
 });
 document.addEventListener('keydown', (e) => {
   if (isTypingInField()) return; if ((e.key !== 's' && e.key !== 'S') || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
@@ -2604,7 +3495,7 @@ document.addEventListener('keydown', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if (isTypingInField()) return; if ((e.key !== 'n' && e.key !== 'N') || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
-  micEnabled = !micEnabled; if (micEnabled) { micAsked = false; startMic(true); toast('🎙 mic on'); } else { stopMic(); toast('🎙 mic off'); }
+  toggleLiveMode();
 });
 document.addEventListener('keydown', (e) => {
   if (isTypingInField()) return; if ((e.key !== 'k' && e.key !== 'K') || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;

@@ -28,13 +28,15 @@ Grazie a un proxy serverless leggero (Cloudflare Workers), l'avatar può usare l
 - Frasi spontanee casuali ("ho fame", "che palle", "quanto manca?").
 - Reagisce ai rumori del microfono: sobbalza ai colpi secchi, ascolta quando parli.
 
-### Controlli su canvas
+### Controlli su canvas e HUD dinamico
 Tutte le interazioni principali sono disegnate direttamente sul canvas:
 - **Colonna sinistra (centrata):** `A` (AI con contesto), `T` (AI senza contesto), `L` (lettura).
-- **Colonna destra (centrata):** `S` (sottotitoli), `M` (mute), `N` (microfono).
-- **In alto a destra:** `📁 OPEN FILE` — importa un file di contesto (`.js`, `.txt`, `.mjs`, `.pdf`).
+- **Colonna destra (centrata):** `S` (sottotitoli), `M` (mute), icona **waveform** (dialogo vocale **Live**, scorciatoia `N`).
+- **In alto a destra (allineato dentro la cornice):** `📁 OPEN FILE` — importa un file di contesto (`.js`, `.txt`, `.mjs`, `.pdf`) con badge **nome + KB** e **mini-barra di riempimento** rispetto al limite `CONTEXT_MAX_CHARS`.
+- **In alto a sinistra:** `CB-01` con **pallino di stato pulsante** (verde = idle/voce, ambra = elaborazione/connessione, ciano = Live in ascolto, rosso tenue = mute) e **orologio minimale `HH:MM`**.
+- **In basso a sinistra:** pill cliccabile **`AI: GEMINI` / `AI: GROQ`** per cambiare provider al volo senza ricordare il tasto `G`.
+- **Effetti visivi reattivi:** alone radiale con tinta per stato, **anello radiale rotante** durante elaborazione AI/connessione Live, **oscilloscopio discreto** sul bordo inferiore mentre parla o ascolta, **tooltip compatti** in hover con scorciatoia da tastiera e **atmosfera circadiana morbida** la sera/notte (`CIRCADIAN_UI = true`, 21:00–06:59).
 - Ogni bottone ha una piccola etichetta descrittiva sotto e si illumina quando è attivo.
-- Passando il mouse sopra un bottone, questo si evidenzia.
 
 ### Voce e lettura
 - Legge il file attivo (`audio_sourge.js` o file importato) ad alta voce con il tasto `L`.
@@ -55,7 +57,7 @@ Tutte le interazioni principali sono disegnate direttamente sul canvas:
 - Se clicchi `OPEN FILE` **di nuovo** mentre un file è caricato (bottone illuminato), il contesto viene dimenticato e l'avatar torna a `audio_sourge.js`.
 
 ### Master volume (tasto `V`)
-- Overlay con slider unico (0–150%) che regola **in tempo reale** i volumi delle tre modalità vocali: **A**, **T**, **L**.
+- Overlay con slider unico (0–300%) che regola **in tempo reale** i volumi delle tre modalità vocali: **A**, **T**, **L** (oltre il 100% compensa volumi base bassi; la Web Speech API resta comunque limitata a 1.0 in uscita).
 - Muovendo lo slider **mentre l'avatar parla**, la frase in corso **riparte dalla parola corrente** con il nuovo volume (limite tecnico di Web Speech API: non si può cambiare volume a un'utterance già in corso; la ripartenza è la migliore approssimazione possibile).
 - Il valore del master viene **persistito in `localStorage`**: al reload resta quello impostato.
 - Tasto `R` per reset rapido a 100%.
@@ -90,7 +92,7 @@ L'interfaccia è in inglese, ma la voce parlata resta in italiano.
 | `L` | Canvas `L` | Legge/interrompe il file attivo ad alta voce (non ferma la modalità AI) |
 | `S` | Canvas `S` | Sottotitoli on/off (partono **sempre spenti** all'avvio) |
 | `M` | Canvas `M` | Mute audio totale (parte **smutato** di default) |
-| `N` | Canvas `N` | Microfono reattivo on/off (parte **spento** di default) |
+| `N` | Icona waveform (`live`) | Avvia/ferma il **dialogo vocale Gemini Live** bidirezionale |
 | `D` | Menu `Esc` | Mostra/nasconde il misuratore di debug del microfono |
 | `K` | Menu `Esc` | Apre il selettore skin |
 | `G` | Menu `Esc` | Cambia provider AI (Gemini ↔ Groq) |
@@ -208,7 +210,7 @@ Se vuoi usare un documento **al volo**, senza convertirlo:
 - Pulsante `▶ Prova` per ascoltare ogni frase con la voce italiana.
 
 ### 🔊 Audio & Reactivity
-- **Volumi voci A · T · L** (`SPEECH_VOLUME_CONFIG`): i default delle tre modalità vocali, che nell'avatar vengono scalati dal master volume (`V`).
+- **Volumi voci A · T · L / Live** (`SPEECH_VOLUME_CONFIG`): i default delle tre modalità vocali (condivisi anche col dialogo **Live**), che nell'avatar vengono scalati dal master volume (`V`).
 - Altri volumi voce (messaggi schedulati, frasi spontanee, sottovoce, risposte ai rumori).
 - Suoni elettronici (saluto, sbadiglio, cinguettio) + interruttore generale.
 - Soglie di reattività del microfono (voce prolungata e colpi secchi).
@@ -337,6 +339,27 @@ avatar_ai_cb-01/
 
 ### Il master volume non cambia il volume mentre parla
 - È un limite tecnico di Web Speech API: non si può cambiare `utterance.volume` a un'utterance già in corso. La ripartenza dalla parola corrente è la migliore approssimazione possibile. Funziona bene su frasi lunghe (>400ms trascorsi, >15 caratteri rimasti).
+
+---
+
+## Dialogo vocale Live (icona waveform / tasto `N`)
+
+CB-01 supporta il **dialogo vocale continuo** in due modalità configurabili in [index.html](index.html) tramite `LIVE_ENGINE`:
+
+- **Modalità predefinita — `LIVE_ENGINE = 'speech'` (gratuita e a basso consumo token):**
+  - Usa il riconoscimento vocale nativo del browser (**`SpeechRecognition`**, `it-IT`, sessione continua unica) e invia il testo alle stesse API REST già configurate (`gemini-3.5-flash-lite` o `Groq`, seguendo il tasto **`G`**), rileggendo la risposta con **`speakText`**.
+  - **0 token audio** in ingresso e uscita; storico limitato agli ultimi **6 messaggi** (`LIVE_MAX_HISTORY = 6`) e risposte brevi (**`LIVE_MAX_OUTPUT_TOKENS = 180`**).
+  - **Anti-eco software** (ignora risultati mentre parla con cooldown `450 ms`), bocca animata in modo naturale con `speakText`, icona waveform a 5 barre attiva, sottotitoli (`S`), mute (`M`), volume (`V`).
+  - **Contesto:** se hai caricato un documento con `OPEN FILE`, viene incluso automaticamente nelle istruzioni di sistema della sessione Live (scaricalo per ridurre ulteriormente i token in ingresso).
+  - **Permesso microfono:** su **`file://`** Chrome/Edge non memorizzano il permesso microfono (la sessione resta comunque aperta finché dura la conversazione e va in pausa con un avviso se scade dopo un lungo silenzio). Pubblicando su **HTTPS (GitHub Pages)** o usando `http://localhost`, il browser ricorda l'autorizzazione.
+
+- **Modalità nativa — `LIVE_ENGINE = 'gemini-live'` o `'auto'` (richiede billing / quota Live API attiva):**
+  - Il **Cloudflare Worker ([cloudflare-worker.js](cloudflare-worker.js))** espone `POST /gemini/live-token` per generare un **ephemeral token** (`v1beta/auth_tokens`).
+  - Sul piano gratuito Google AI Studio, `models/gemini-live-1` può chiudere la connessione con codice **`1011` (quota exceeded)**. Impostando `LIVE_ENGINE = 'auto'`, il client tenta Gemini Live e ripiega automaticamente su `'speech'` in caso di errore `1011`.
+  - **Deploy del Worker:** apri Cloudflare → **Workers & Pages** → `cb01-proxy` → **Edit code**, incolla il contenuto di [cloudflare-worker.js](cloudflare-worker.js) e clicca **Deploy**.
+
+- **Permesso Idle Detection:** quando `index.html` è aperto in locale da `file://`, la richiesta della Idle Detection API viene saltata automaticamente per evitare popup ripetuti a ogni click; resta attiva normalmente su `https://` (GitHub Pages).
+- **Note aperte:** vedi [prompt.txt](prompt.txt) per l'elenco aggiornato di verifiche e dettagli di ripresa.
 
 ---
 

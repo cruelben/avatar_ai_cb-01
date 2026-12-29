@@ -7,4 +7,5 @@
 // - Backtick e ${ vengono protetti automaticamente dall'editor.
 // - Il file viene riletto a ogni pressione di L: salvi, premi L e senti la versione nuova.
 // ============================================================
-window.AUDIO_SOURGE = `ciao`;
+window.AUDIO_SOURGE = `ciao a tutti
+sono CB01 un avatar di nessuna utilita generato da Bruno Benevolo per perdere tempo`;

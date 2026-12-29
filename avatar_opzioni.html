@@ -350,7 +350,7 @@
 
     <div id="sectionEvents" class="editor-section active">
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
-        <span class="subheading" style="margin: 0;">Lista Eventi Programmato</span>
+        <span class="subheading" style="margin: 0;">Lista Eventi Programmati</span>
         <button id="addEventBtn">+ Nuovo evento</button>
       </div>
       <div id="eventsList"></div>
@@ -1073,8 +1073,8 @@ window.loadSharedAvatar = async function(name, text) {
     <p class="note">
       Il pulsante ▶ PROVA usa la voce italiana del tuo browser e i suoni dell'avatar al volume scelto.<br>
       Il volume reale dipende anche dal volume del PC. Le voci vanno da 0 a 1; i suoni elettronici sono molto più bassi (0.03–0.1 di solito).<br>
-      I volumi <b>A · T · L</b> in cima sono i default dell'avatar; nell'avatar puoi poi scalarli in tempo reale con il tasto <code>V</code> (master volume).<br>
-      Reattività: i profili impostano insieme più soglie; poi puoi ritoccare ogni valore. Per tarare sul campo apri l'avatar e premi <code>D</code> (misuratore del microfono) per vedere livello, fondo, crest e soglie.
+      I volumi <b>A · T · L</b> in cima regolano anche la voce del <b>dialogo Live</b> (icona waveform / tasto <code>N</code>), che usa la stessa sintesi vocale locale del browser. Nell'avatar puoi poi scalarli in tempo reale con il tasto <code>V</code> (master volume).<br>
+      Reattività: i parametri <code>MIC_CONFIG</code> riguardano il vecchio microfono reattivo ai rumori (oggi sostituito sul tasto <code>N</code> dal dialogo Gemini Live) e restano modificabili per compatibilità.
     </p>
 
     <div class="output">
@@ -1116,12 +1116,12 @@ const PRESETS = [
 const FIELDS = [
   // ---- VOLUME VOCI (A / T / L) — blocco SPEECH_VOLUME_CONFIG ----
   { key: 'aiContextVolume', block: 'SPEECH_VOLUME_CONFIG', group: 'speechMaster', kind: 'speech',
-    label: 'AI con contesto (A)',
-    desc: 'Volume delle risposte AI quando è attiva la modalità A (con materiale di contesto).',
+    label: 'AI con contesto (A / Live+ctx)',
+    desc: 'Volume delle risposte AI in modalità A e nel dialogo Live quando è caricato un documento di contesto.',
     sample: 'risposta con contesto', max: 1, step: 0.01 },
   { key: 'aiNoContextVolume', block: 'SPEECH_VOLUME_CONFIG', group: 'speechMaster', kind: 'speech',
-    label: 'AI senza contesto (T)',
-    desc: 'Volume delle risposte AI quando è attiva la modalità T (chat libera, senza materiale).',
+    label: 'AI senza contesto (T / Live)',
+    desc: 'Volume delle risposte AI in modalità T e nel dialogo Live senza documento caricato.',
     sample: 'risposta senza contesto', max: 1, step: 0.01 },
   { key: 'readVolume', block: 'SPEECH_VOLUME_CONFIG', group: 'speechMaster', kind: 'speech',
     label: 'Lettura file (L)',
@@ -1853,8 +1853,8 @@ fileInput.addEventListener('change', async (e) => {
       // Applica eventuale troncatura
       let finalText = result.text;
       let truncated = false;
+      const limit = parseInt(truncateLimit.value, 10) || 200000;
       if (truncatePdf.checked) {
-        const limit = parseInt(truncateLimit.value, 10) || 200000;
         if (finalText.length > limit) {
           finalText = finalText.slice(0, limit);
           truncated = true;
