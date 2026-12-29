@@ -35,7 +35,9 @@ Tutte le interazioni principali sono disegnate direttamente sul canvas:
 - **In alto a destra (allineato dentro la cornice):** `📁 OPEN FILE` — importa un file di contesto (`.js`, `.txt`, `.mjs`, `.pdf`) con badge **nome + KB** e **mini-barra di riempimento** rispetto al limite `CONTEXT_MAX_CHARS`.
 - **In alto a sinistra:** `CB-01` con **pallino di stato pulsante** (verde = idle/voce, ambra = elaborazione/connessione, ciano = Live in ascolto, rosso tenue = mute) e **orologio minimale `HH:MM`**.
 - **In basso a sinistra:** pill cliccabile **`AI: GEMINI` / `AI: GROQ`** per cambiare provider al volo senza ricordare il tasto `G`.
-- **Effetti visivi reattivi:** alone radiale con tinta per stato, **anello radiale rotante** durante elaborazione AI/connessione Live, **oscilloscopio discreto** sul bordo inferiore mentre parla o ascolta, **tooltip compatti** in hover con scorciatoia da tastiera e **atmosfera circadiana morbida** la sera/notte (`CIRCADIAN_UI = true`, 21:00–06:59).
+- **Effetti visivi reattivi:** alone radiale con tinta per stato, **anello radiale rotante** durante elaborazione AI/connessione Live, **oscilloscopio discreto** sul bordo inferiore mentre parla o ascolta, **tooltip compatti** in hover con scorciatoia da tastiera (su desktop) e **atmosfera circadiana morbida** la sera/notte (`CIRCADIAN_UI = true`, 21:00–06:59).
+- **Layout e fluidità mobile:** su smartphone i 6 tasti (`A`, `T`, `L`, `S`, `M`, `N`) si spostano automaticamente in una barra orizzontale in basso lasciando il volto libero al centro, con zoom adattivo, pulsante `📁 FILE` compatto, voce italiana ottimizzata anche su Chrome mobile (ricerca estesa voci maschili + tono abbassato se disponibile solo una voce femminile) e animazioni sincronizzate sul tempo reale (`deltaTime`) con `dpr` limitato a `1.5` e `32` particelle leggere senza `shadowBlur` (mantenendo invariato il risparmio token della modalità Live `'speech'`).
+- **Volto wireframe personalizzato:** la skin originale include ora un paio di occhiali rettangolari con montatura spessa e riflesso discreto sulle lenti e un accenno di barba corta con qualche pelo bianco sparso lungo mento, mascella e guance basse (senza baffi), integrati con tutte le animazioni.
 - Ogni bottone ha una piccola etichetta descrittiva sotto e si illumina quando è attivo.
 
 ### Voce e lettura
@@ -96,6 +98,7 @@ L'interfaccia è in inglese, ma la voce parlata resta in italiano.
 | `D` | Menu `Esc` | Mostra/nasconde il misuratore di debug del microfono |
 | `K` | Menu `Esc` | Apre il selettore skin |
 | `G` | Menu `Esc` | Cambia provider AI (Gemini ↔ Groq) |
+| `P` | Menu `Esc` | Cambia personalità AI (**Burbero** ↔ **Normale / Utile**, salvata in `localStorage`) |
 
 ---
 
@@ -349,8 +352,9 @@ CB-01 supporta il **dialogo vocale continuo** in due modalità configurabili in 
 - **Modalità predefinita — `LIVE_ENGINE = 'speech'` (gratuita e a basso consumo token):**
   - Usa il riconoscimento vocale nativo del browser (**`SpeechRecognition`**, `it-IT`, sessione continua unica) e invia il testo alle stesse API REST già configurate (`gemini-3.5-flash-lite` o `Groq`, seguendo il tasto **`G`**), rileggendo la risposta con **`speakText`**.
   - **0 token audio** in ingresso e uscita; storico limitato agli ultimi **6 messaggi** (`LIVE_MAX_HISTORY = 6`) e risposte brevi (**`LIVE_MAX_OUTPUT_TOKENS = 180`**).
-  - **Anti-eco software** (ignora risultati mentre parla con cooldown `450 ms`), bocca animata in modo naturale con `speakText`, icona waveform a 5 barre attiva, sottotitoli (`S`), mute (`M`), volume (`V`).
+  - **Anti-eco, pausa turno e filtro rumori di fondo (TV):** invia solo frasi completate (`isFinal`), scarta audio deboli o poco chiari (`LIVE_MIN_CONFIDENCE = 0.65`, parole brevi/intercalari), ignora l'eco residuo dell'ultima risposta (`5 s` di filtro + `1600 ms` di pausa post-risposta) e resta in attesa della prossima domanda. Bocca animata in modo naturale con `speakText`, icona waveform a 5 barre attiva, sottotitoli (`S`), mute (`M`), volume (`V`).
   - **Contesto:** se hai caricato un documento con `OPEN FILE`, viene incluso automaticamente nelle istruzioni di sistema della sessione Live (scaricalo per ridurre ulteriormente i token in ingresso).
+  - **Ricerca web (Gemini):** per notizie, risultati di partite o domande recenti, su Gemini tenta automaticamente il grounding **`google_search`** e, se non abilitato sul piano gratuito, ripiega in modo trasparente sulla risposta standard (nessuna integrazione meteo o geolocalizzazione dedicata).
   - **Permesso microfono:** su **`file://`** Chrome/Edge non memorizzano il permesso microfono (la sessione resta comunque aperta finché dura la conversazione e va in pausa con un avviso se scade dopo un lungo silenzio). Pubblicando su **HTTPS (GitHub Pages)** o usando `http://localhost`, il browser ricorda l'autorizzazione.
 
 - **Modalità nativa — `LIVE_ENGINE = 'gemini-live'` o `'auto'` (richiede billing / quota Live API attiva):**

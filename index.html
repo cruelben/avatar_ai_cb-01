@@ -311,6 +311,9 @@
   <h3>AI PROVIDER</h3>
   <button class="menu-btn" id="hk-provider"><span class="key">G</span><span class="label" id="provider-label">Switch to Groq</span></button>
 
+  <h3>PERSONALITÀ AI</h3>
+  <button class="menu-btn" id="hk-persona"><span class="key">P</span><span class="label" id="persona-label">Tono: Burbero (→ Normale)</span></button>
+
   <h3>MICROPHONE</h3>
   <button class="menu-btn" id="hk-mic-debug"><span class="key">D</span><span class="label">debug mic</span></button>
 
@@ -585,6 +588,16 @@ const LIVE_MAX_HISTORY = 6;
 const LIVE_MAX_OUTPUT_TOKENS = 180;
 const GROQ_MODEL = 'openai/gpt-oss-120b';
 const GEMINI_SYSTEM_PROMPT = "Sei CB-01, un avatar da scrivania sarcastico. Rispondi breve, massimo 2-3 frasi. Non essere gentile, sii diretto.";
+const GEMINI_SYSTEM_PROMPT_NORMAL = "Sei CB-01, un assistente vocale italiano chiaro, cortese e utile. Rispondi in modo diretto, accurato e naturale (massimo 2-4 frasi per essere comodo da ascoltare). Se ti chiedono trame di film, spiegazioni o consigli generali, rispondi normalmente.";
+let aiPersona = 'grumpy'; // 'grumpy' | 'normal'
+try {
+  const savedPersona = localStorage.getItem('avatar_persona');
+  if (savedPersona === 'normal' || savedPersona === 'grumpy') aiPersona = savedPersona;
+} catch (e) {}
+
+function getActiveSystemPrompt() {
+  return aiPersona === 'normal' ? GEMINI_SYSTEM_PROMPT_NORMAL : GEMINI_SYSTEM_PROMPT;
+}
 
 const MOOD_CONFIG = {
   microsleepMinMs: 3 * 60 * 1000, microsleepMaxMs: 12 * 60 * 1000,
@@ -663,6 +676,8 @@ const toastEl = document.getElementById('toast');
 const subtitleEl = document.getElementById('subtitle');
 const hkMicDebug = document.getElementById('hk-mic-debug');
 const hkProvider = document.getElementById('hk-provider');
+const hkPersona = document.getElementById('hk-persona');
+const personaLabel = document.getElementById('persona-label');
 const hkSkin = document.getElementById('hk-skin');
 const hkVolume = document.getElementById('hk-volume');
 const providerLabel = document.getElementById('provider-label');
@@ -806,12 +821,23 @@ function toast(msg, isWarn) {
 // RESPONSIVE
 // ============================================================
 let LW = 420, LH = 420;
+let currentScaleZoom = ZOOM;
+let isMobilePerf = false;
+let lastFrameTs = 0;
+let frameScale = 1;
+function detectMobilePerf() {
+  return window.innerWidth < 768 || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+}
 function fitAvatar() {
   const w = window.innerWidth, h = window.innerHeight;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+  isMobilePerf = detectMobilePerf();
+  const maxDpr = isMobilePerf ? 1.5 : 2.5;
+  const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
   canvas.width = Math.round(w * dpr);
   canvas.height = Math.round(h * dpr);
-  const S = (Math.min(w, h) / 420) * ZOOM;
+  // Su smartphone / verticale riduce lo zoom così LW resta >= 420 e niente si sovrappone
+  currentScaleZoom = (w < h || w < 640) ? Math.min(ZOOM, Math.max(0.95, w / 420)) : ZOOM;
+  const S = (Math.min(w, h) / 420) * currentScaleZoom;
   LW = w / S; LH = h / S;
   ctx.setTransform(dpr * S, 0, 0, dpr * S, 0, 0);
 }
@@ -980,16 +1006,20 @@ class Particle {
     this.speed = this.speedBase * (1 + intensity * 2.5);
     this.size = this.sizeBase * (1 + intensity * 1.5);
     this.alpha = Math.min(1, this.alphaBase * (1 + intensity * 2));
-    this.wobble += this.wobbleSpeed * (1 + intensity * 2);
-    this.y -= this.speed;
-    this.x += Math.sin(this.wobble) * (0.4 + intensity * 1.5);
+    this.wobble += this.wobbleSpeed * (1 + intensity * 2) * frameScale;
+    this.y -= this.speed * frameScale;
+    this.x += Math.sin(this.wobble) * (0.4 + intensity * 1.5) * frameScale;
     if (this.y < -20) this.reset();
   }
   draw() {
-    ctx.save(); ctx.globalAlpha = this.alpha;
+    ctx.save();
     ctx.fillStyle = currentTheme.particleColor;
-    ctx.shadowBlur = 6 + 10 * (this.size / this.sizeBase - 1);
-    ctx.shadowColor = currentTheme.particleColor;
+    // Alone finto (doppio cerchio) al posto di shadowBlur: stesso effetto neon, GPU molto più libera
+    if (!isMobilePerf) {
+      ctx.globalAlpha = this.alpha * 0.28;
+      ctx.beginPath(); ctx.arc(this.x, this.y, this.size * 2.4, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = this.alpha;
     ctx.beginPath(); ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
   }
@@ -1050,6 +1080,23 @@ let selectedVoice = null;
 function getBrowserSpeechLanguage() {
   return (navigator.languages && navigator.languages[0]) || navigator.language || document.documentElement.lang || 'it-IT';
 }
+const MALE_VOICE_KEYWORDS = [
+  'male', 'uomo', 'maschile', 'cosimo', 'diego', 'luca', 'paolo', 'roberto', 'andrea',
+  'marco', 'matteo', 'giorgio', 'giovanni', 'davide', 'lorenzo', 'pietro', 'tommaso', 'enrico',
+  'it-it-x-itd', 'it-it-x-itc', '-itd-', '-itc-'
+];
+const FEMALE_VOICE_KEYWORDS = [
+  'female', 'donna', 'femminile', 'elsa', 'alice', 'federica', 'isabella',
+  'sara', 'giulia', 'chiara', 'bianca', 'silvia', 'elisa', 'sofia', 'laura', 'elena',
+  'it-it-x-ita', '-ita-'
+];
+
+function isMaleItalianVoice(v) {
+  if (!v) return false;
+  const name = ((v.name || '') + ' ' + (v.voiceURI || '')).toLowerCase();
+  return MALE_VOICE_KEYWORDS.some(k => name.includes(k));
+}
+
 function pickVoice() {
   const voices = speechSynthesis.getVoices();
   if (!voices.length) return null;
@@ -1058,16 +1105,11 @@ function pickVoice() {
   const baseLang = browserLang.split('-')[0];
   let italianVoices = voices.filter(v => norm(v.lang).split('-')[0] === 'it');
   if (italianVoices.length > 0) {
-    const maleKeywords = ['male', 'uomo', 'maschile', 'cosimo', 'diego', 'luca', 'paolo', 'roberto', 'andrea'];
-    let maleVoice = italianVoices.find(v => {
-      const name = (v.name || '').toLowerCase();
-      return maleKeywords.some(k => name.includes(k));
-    });
+    let maleVoice = italianVoices.find(isMaleItalianVoice);
     if (maleVoice) return maleVoice;
-    const femaleKeywords = ['female', 'donna', 'femminile', 'elsa', 'alice', 'federica', 'isabella'];
     let nonFemaleVoice = italianVoices.find(v => {
-      const name = (v.name || '').toLowerCase();
-      return !femaleKeywords.some(k => name.includes(k));
+      const name = ((v.name || '') + ' ' + (v.voiceURI || '')).toLowerCase();
+      return !FEMALE_VOICE_KEYWORDS.some(k => name.includes(k));
     });
     if (nonFemaleVoice) return nonFemaleVoice;
     return italianVoices[0];
@@ -1140,7 +1182,7 @@ function updateMouthAnimation() {
     if (yawnActive > 0) base = Math.max(base, yawnActive * 0.9);
     targetMouthOpen = base; return;
   }
-  syllableTimer++;
+  syllableTimer += frameScale;
   if (syllableTimer >= framesPerSyllable) {
     syllableTimer = 0; currentSyllableIndex++;
     if (currentSyllableIndex >= syllables.length) currentSyllableIndex = 0;
@@ -1402,26 +1444,46 @@ function getHaloRgb(theme) {
   return [theme.haloR, theme.haloG, theme.haloB];
 }
 
+function isPortraitMobile() {
+  return LH > LW * 1.15;
+}
+
 function computeButtons() {
   const { marginX, buttonW, buttonH, gapY, radius, importWidth, importHeight, frameMargin } = BTN_LAYOUT;
   const list = [];
-  const colHeight = buttonH * 3 + gapY * 2;
-  const colTop = (LH - colHeight) / 2;
-  const xL = marginX;
-  ['A', 'T', 'L'].forEach((id, i) => {
-    list.push({ id, x: xL, y: colTop + i * (buttonH + gapY), w: buttonW, h: buttonH, label: BTN_LABELS[id], radius });
-  });
-  const xR = LW - marginX - buttonW;
-  ['S', 'M', 'N'].forEach((id, i) => {
-    list.push({ id, x: xR, y: colTop + i * (buttonH + gapY), w: buttonW, h: buttonH, label: BTN_LABELS[id], radius });
-  });
+  if (isPortraitMobile()) {
+    // Su smartphone verticale: barra unica in basso (volto completamente libero al centro)
+    const ids = ['A', 'T', 'L', 'S', 'M', 'N'];
+    const gapX = 10;
+    const availW = LW - (frameMargin + 10) * 2;
+    const bw = Math.min(50, Math.floor((availW - gapX * (ids.length - 1)) / ids.length));
+    const bh = 44;
+    const totalW = bw * ids.length + gapX * (ids.length - 1);
+    const startX = (LW - totalW) / 2;
+    const yDock = LH - frameMargin - 42 - bh;
+    ids.forEach((id, i) => {
+      list.push({ id, x: startX + i * (bw + gapX), y: yDock, w: bw, h: bh, label: BTN_LABELS[id], radius });
+    });
+  } else {
+    const colHeight = buttonH * 3 + gapY * 2;
+    const colTop = (LH - colHeight) / 2;
+    const xL = marginX;
+    ['A', 'T', 'L'].forEach((id, i) => {
+      list.push({ id, x: xL, y: colTop + i * (buttonH + gapY), w: buttonW, h: buttonH, label: BTN_LABELS[id], radius });
+    });
+    const xR = LW - marginX - buttonW;
+    ['S', 'M', 'N'].forEach((id, i) => {
+      list.push({ id, x: xR, y: colTop + i * (buttonH + gapY), w: buttonW, h: buttonH, label: BTN_LABELS[id], radius });
+    });
+  }
   // OPEN FILE allineato dentro la staffa in alto a destra
+  const impW = isPortraitMobile() ? 98 : importWidth;
   list.push({
     id: 'IMPORT',
-    label: '📁 OPEN FILE',
-    x: LW - frameMargin - 12 - importWidth,
+    label: isPortraitMobile() ? '📁 FILE' : '📁 OPEN FILE',
+    x: LW - frameMargin - 12 - impW,
     y: frameMargin + 10,
-    w: importWidth,
+    w: impW,
     h: importHeight,
     radius
   });
@@ -1466,15 +1528,17 @@ function drawCanvasButtons() {
   const colHeight = BTN_LAYOUT.buttonH * 3 + BTN_LAYOUT.gapY * 2;
   const colTop = (LH - colHeight) / 2;
 
-  ctx.save();
-  ctx.beginPath();
-  ctx.moveTo(BTN_LAYOUT.marginX + BTN_LAYOUT.buttonW/2, colTop + BTN_LAYOUT.buttonH/2);
-  ctx.lineTo(BTN_LAYOUT.marginX + BTN_LAYOUT.buttonW/2, colTop + colHeight - BTN_LAYOUT.buttonH/2);
-  ctx.moveTo(LW - BTN_LAYOUT.marginX - BTN_LAYOUT.buttonW/2, colTop + BTN_LAYOUT.buttonH/2);
-  ctx.lineTo(LW - BTN_LAYOUT.marginX - BTN_LAYOUT.buttonW/2, colTop + colHeight - BTN_LAYOUT.buttonH/2);
-  ctx.strokeStyle = theme.btnStroke.replace(/[\d.]+\)$/, '0.18)');
-  ctx.lineWidth = 1; ctx.stroke();
-  ctx.restore();
+  if (!isPortraitMobile()) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(BTN_LAYOUT.marginX + BTN_LAYOUT.buttonW/2, colTop + BTN_LAYOUT.buttonH/2);
+    ctx.lineTo(BTN_LAYOUT.marginX + BTN_LAYOUT.buttonW/2, colTop + colHeight - BTN_LAYOUT.buttonH/2);
+    ctx.moveTo(LW - BTN_LAYOUT.marginX - BTN_LAYOUT.buttonW/2, colTop + BTN_LAYOUT.buttonH/2);
+    ctx.lineTo(LW - BTN_LAYOUT.marginX - BTN_LAYOUT.buttonW/2, colTop + colHeight - BTN_LAYOUT.buttonH/2);
+    ctx.strokeStyle = theme.btnStroke.replace(/[\d.]+\)$/, '0.18)');
+    ctx.lineWidth = 1; ctx.stroke();
+    ctx.restore();
+  }
 
   list.forEach(b => {
     const active = buttonIsActive(b.id);
@@ -1588,8 +1652,8 @@ function drawCanvasButtons() {
     }
   }
 
-  // Tooltip compatto al passaggio del mouse
-  if (hoveredButtonId && BTN_TOOLTIPS[hoveredButtonId]) {
+  // Tooltip compatto al passaggio del mouse (solo puntatore desktop)
+  if (!isPortraitMobile() && hoveredButtonId && BTN_TOOLTIPS[hoveredButtonId]) {
     const hb = list.find(b => b.id === hoveredButtonId);
     if (hb) {
       const tip = BTN_TOOLTIPS[hoveredButtonId];
@@ -1773,12 +1837,57 @@ function drawDefaultFace(cx, cy, ox, oy) {
   drawCyberLine(115, 181, 125, 181, 0.9, faceColor); drawCyberLine(295, 181, 305, 181, 0.9, faceColor);
   drawCyberEyebrow(174, 157, 1, faceColor, faceGlow); drawCyberEyebrow(246, 157, -1, faceColor, faceGlow);
   drawCyberEye(174, 183, faceColor, faceGlow); drawCyberEye(246, 183, faceColor, faceGlow);
+  // Occhiali rettangolari in stile montatura spessa (ritratto CB-01)
+  ctx.save();
+  ctx.strokeStyle = faceColor;
+  ctx.fillStyle = 'rgba(0, 18, 12, 0.14)';
+  ctx.lineWidth = 3.4;
+  ctx.shadowBlur = 12;
+  ctx.shadowColor = faceGlow;
+  // Montatura sinistra e destra
+  roundRect(143, 165, 60, 36, 9); ctx.fill(); ctx.stroke();
+  roundRect(217, 165, 60, 36, 9); ctx.fill(); ctx.stroke();
+  // Ponte centrale
+  ctx.beginPath(); ctx.moveTo(203, 176); ctx.quadraticCurveTo(210, 172, 217, 176); ctx.stroke();
+  // Aste laterali
+  ctx.lineWidth = 2.8;
+  ctx.beginPath(); ctx.moveTo(143, 174); ctx.lineTo(128, 171); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(277, 174); ctx.lineTo(292, 171); ctx.stroke();
+  // Leggero riflesso sulle lenti
+  ctx.shadowBlur = 0;
+  ctx.globalAlpha = 0.22;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.moveTo(150, 171); ctx.lineTo(160, 171); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(224, 171); ctx.lineTo(234, 171); ctx.stroke();
+  ctx.restore();
   ctx.strokeStyle = 'rgba(0,255,157,0.58)'; ctx.lineWidth = 1.7;
   ctx.beginPath(); ctx.moveTo(210, 191); ctx.lineTo(203, 218); ctx.lineTo(215, 220); ctx.stroke();
   drawCyberMouth(210, 245, faceColor, faceGlow);
   drawCyberLine(149, 264, 166, 279, 0.55, faceColor); drawCyberLine(166, 279, 183, 279, 0.55, faceColor);
   drawCyberLine(271, 264, 254, 279, 0.55, faceColor); drawCyberLine(254, 279, 237, 279, 0.55, faceColor);
   drawCyberLine(185, 291, 235, 291, 0.7, faceColor); drawCyberLine(192, 300, 228, 300, 0.4, faceColor);
+  // Accenno di barba corta con qualche pelo bianco sparso (mento, mascella e guance basse; niente baffi)
+  ctx.save();
+  ctx.lineCap = 'round';
+  const whiteBeardHairs = [
+    // Mento (accenno molto leggero)
+    [198, 287, 197, 292], [210, 291, 210, 296], [222, 287, 223, 292],
+    [204, 279, 204, 283], [216, 279, 216, 283],
+    // Mascella sinistra e destra (radi e delicati)
+    [176, 279, 174, 283], [162, 269, 160, 273], [150, 255, 148, 259],
+    [244, 279, 246, 283], [258, 269, 260, 273], [270, 255, 272, 259]
+  ];
+  ctx.strokeStyle = 'rgba(235, 255, 245, 0.42)';
+  ctx.lineWidth = 0.9;
+  ctx.shadowBlur = 2;
+  ctx.shadowColor = 'rgba(220, 255, 240, 0.25)';
+  ctx.beginPath();
+  for (const [x1, y1, x2, y2] of whiteBeardHairs) {
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+  }
+  ctx.stroke();
+  ctx.restore();
   ctx.restore();
 }
 
@@ -1956,12 +2065,20 @@ function drawOrganicFace(v) {
 // DRAW AVATAR — dispatch
 // ============================================================
 function drawAvatar() {
-  ctx.clearRect(0, 0, LW, LH); time += 0.02;
+  const nowPerf = performance.now();
+  if (lastFrameTs > 0) {
+    const dtMs = nowPerf - lastFrameTs;
+    frameScale = Math.max(0.2, Math.min(3.0, dtMs / 16.667));
+  } else {
+    frameScale = 1;
+  }
+  lastFrameTs = nowPerf;
+  ctx.clearRect(0, 0, LW, LH); time += 0.02 * frameScale;
   updateMoodState(); updateMouthAnimation(); updateEmotionAnimation(); updateBreath();
   updateBlink(); updateYawn(); updateMouthTwitch(); updateBrowTwitch(); updateHeadDrift();
   updatePupilDilation(); updateWander(); updateSaccades(); updateReflection(); updateGaze();
   updateGlitch(); updateWaves();
-  mouthOpen += (targetMouthOpen - mouthOpen) * 0.35;
+  mouthOpen += (targetMouthOpen - mouthOpen) * Math.min(1, 0.35 * frameScale);
 
   const cx = 210, cy = 205 + getBreathOffset(), ox = LW / 2 - 210, oy = LH / 2 - 205;
   updateSleepZs(cx, cy);
@@ -1978,7 +2095,7 @@ function drawAvatar() {
   if (aiProcessing || liveProcessing || liveConnecting) {
     ctx.save();
     ctx.translate(ox + cx, oy + cy);
-    const ringR = 138 * ZOOM;
+    const ringR = Math.min(138 * currentScaleZoom, Math.min(LW, LH) * 0.42);
     const angle = time * 1.9;
     ctx.strokeStyle = 'rgba(255, 190, 85, 0.72)';
     ctx.shadowBlur = 12; ctx.shadowColor = 'rgba(255, 190, 85, 0.6)';
@@ -1992,7 +2109,8 @@ function drawAvatar() {
   }
 
   const particleIntensity = isSpeaking ? Math.min(1, 0.3 + mouthOpen * 0.7) : (currentMood === 'sleeping' ? 0.02 : (aiProcessing ? 0.18 : 0.10));
-  particles.forEach(p => { p.update(particleIntensity); p.draw(); });
+  const particleLimit = isMobilePerf ? 32 : particles.length;
+  for (let i = 0; i < particleLimit; i++) { particles[i].update(particleIntensity); particles[i].draw(); }
 
   if (currentSkin === 'default') {
     ctx.save(); ctx.translate(ox, oy); drawWaves(cx, cy); ctx.restore();
@@ -2233,11 +2351,13 @@ function speakText(text, baseVolume, onEnd) {
     startedAt: Date.now()
   };
 
+  if (!selectedVoice) loadVoices();
   utterance = new SpeechSynthesisUtterance(text);
-  utterance.lang = getBrowserSpeechLanguage(); utterance.rate = 0.95;
-  const maleKeywords = ['male', 'uomo', 'maschile', 'cosimo', 'diego', 'luca', 'paolo', 'roberto', 'andrea'];
-  const isMale = selectedVoice && maleKeywords.some(k => (selectedVoice.name || '').toLowerCase().includes(k));
-  utterance.pitch = isMale ? 1.0 : 0.7;
+  utterance.lang = 'it-IT';
+  const isMale = isMaleItalianVoice(selectedVoice);
+  utterance.rate = 0.96;
+  // Se su mobile Chrome è disponibile solo una voce femminile, abbassa il tono per renderla più simile al desktop
+  utterance.pitch = isMale ? 1.0 : 0.6;
   utterance.volume = muted ? 0 : effectiveVolume;
   if (selectedVoice) utterance.voice = selectedVoice;
   let ended = false;
@@ -2571,6 +2691,35 @@ async function loadAiContext() {
     aiContextLoaded = true;
   } catch (e) { aiContext = ''; aiContextLoaded = true; }
 }
+async function callGeminiWithOptionalSearch(url, bodyObj, allowSearch) {
+  if (allowSearch) {
+    try {
+      const rSearch = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...bodyObj, tools: [{ google_search: {} }] })
+      });
+      const dSearch = await rSearch.json();
+      if (rSearch.ok && dSearch.candidates && dSearch.candidates[0]?.content?.parts) {
+        return dSearch.candidates[0].content.parts.map(p => p.text || '').join('').trim();
+      }
+      // Se la chiave non abilita google_search o la quota search è esaurita, ripiega subito senza tools
+    } catch (e) {}
+  }
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(bodyObj)
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error?.message || 'Gemini API error');
+  return data.candidates[0].content.parts.map(p => p.text || '').join('').trim();
+}
+
+function shouldUseWebSearch(userText) {
+  return /(oggi|ieri|notizi|meteo|temperatura|che tempo|risultat|partita|ultimo|ultime|recent|2025|2026|prezzo|quotazion|borsa|orario|attuale|adesso)/i.test(userText || '');
+}
+
 async function askAI(userText) {
   if (aiProcessing) return;
   if (!PROXY_BASE_URL || PROXY_BASE_URL.includes('IL_TUO_INDIRIZZO')) { toast('🔑 configure proxy URL', true); return; }
@@ -2579,7 +2728,9 @@ async function askAI(userText) {
   let systemText;
   if (aiWithContext && aiContext) {
     systemText = `Sei un assistente che risponde a domande basandosi esclusivamente sul materiale fornito qui sotto.\nREGOLE: Tono neutro, chiaro e professionale. Rispondi solo in base al materiale.\n--- INIZIO MATERIALE ---\n${aiContext}\n--- FINE MATERIALE ---`;
-  } else { systemText = GEMINI_SYSTEM_PROMPT; }
+  } else {
+    systemText = getActiveSystemPrompt();
+  }
   try {
     let reply = '';
     if (aiProvider === 'groq') {
@@ -2594,10 +2745,8 @@ async function askAI(userText) {
       reply = data.choices[0].message.content;
     } else {
       const url = `${PROXY_BASE_URL}/gemini/v1beta/models/${GEMINI_MODEL}:generateContent`;
-      const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ system_instruction: { parts: [{ text: systemText }] }, contents: aiHistory, generationConfig: { temperature: 0.7, maxOutputTokens: 300 } }) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error?.message || 'Gemini API error');
-      reply = data.candidates[0].content.parts[0].text;
+      const bodyObj = { system_instruction: { parts: [{ text: systemText }] }, contents: aiHistory, generationConfig: { temperature: 0.7, maxOutputTokens: 300 } };
+      reply = await callGeminiWithOptionalSearch(url, bodyObj, !aiWithContext && shouldUseWebSearch(userText));
     }
     aiHistory.push({ role: 'model', parts: [{ text: reply }] });
     aiProcessing = false;
@@ -2674,6 +2823,52 @@ let liveProcessing = false;
 let liveRestartTimer = null;
 let liveShouldResumeListen = false;
 let liveEchoCooldownUntil = 0;
+let liveEarlySendTimer = null;
+let liveLastInterim = '';
+let liveLastSentNorm = '';
+let liveLastSentAt = 0;
+const LIVE_MIN_CONFIDENCE = 0.65;
+const LIVE_NOISE_WORDS = new Set(['eh', 'uh', 'ah', 'oh', 'mh', 'hmm', 'ehm', 'bah', 'mah', 'uhm', 'mm', 'poi', 'allora', 'ecco', 'cioe', 'cioè']);
+let liveRecentReplyNorm = '';
+let liveRecentReplyUntil = 0;
+
+function isValidLiveSpeech(text, confidence) {
+  const norm = normalizeLiveText(text);
+  if (!norm || norm.length < 4) return false;
+  const words = norm.split(' ').filter(w => w.length > 0);
+  if (words.length === 0) return false;
+  if (words.length === 1 && (LIVE_NOISE_WORDS.has(words[0]) || norm.length < 5)) return false;
+  // Se il browser fornisce la confidenza (0..1), scarta voci deboli / TV sullo sfondo
+  if (typeof confidence === 'number' && confidence > 0 && confidence < LIVE_MIN_CONFIDENCE) {
+    return false;
+  }
+  // Scarta eco residuo dell'ultima risposta appena pronunciata da CB-01
+  if (Date.now() < liveRecentReplyUntil && liveRecentReplyNorm && liveRecentReplyNorm.includes(norm)) {
+    return false;
+  }
+  return true;
+}
+
+function normalizeLiveText(t) {
+  return (t || '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function clearLiveEarlySend() {
+  clearTimeout(liveEarlySendTimer);
+  liveEarlySendTimer = null;
+  liveLastInterim = '';
+}
+
+function sendLiveUserText(text) {
+  clearLiveEarlySend();
+  const norm = normalizeLiveText(text);
+  if (!norm) return;
+  // Evita doppio invio se arriva isFinal subito dopo l'invio anticipato
+  if (norm === liveLastSentNorm && Date.now() - liveLastSentAt < 2500) return;
+  liveLastSentNorm = norm;
+  liveLastSentAt = Date.now();
+  askLiveAI(text.trim());
+}
 
 function getSpeechRecognitionCtor() {
   return window.SpeechRecognition || window.webkitSpeechRecognition || null;
@@ -2681,6 +2876,7 @@ function getSpeechRecognitionCtor() {
 
 function stopLiveSpeechRecognition() {
   clearTimeout(liveRestartTimer);
+  clearLiveEarlySend();
   liveRestartTimer = null;
   liveShouldResumeListen = false;
   if (liveRecognition) {
@@ -2718,25 +2914,35 @@ function startLiveSpeechRecognition() {
 
   rec.onresult = (event) => {
     if (liveRecognition !== rec || !liveActive || !liveUsingSpeech) return;
-    // Anti-eco software: mantiene viva la sessione senza chiudere/riaprire il microfono
+    // Anti-eco rigoroso: mentre parla o elabora (e nel cooldown subito dopo) ignora tutto
     if (liveSpeaking || isSpeaking || liveProcessing || Date.now() < liveEchoCooldownUntil) return;
 
     let interim = '';
     let finalText = '';
+    let finalConf = 0;
     for (let i = event.resultIndex; i < event.results.length; i++) {
       const res = event.results[i];
       const txt = res[0] ? res[0].transcript : '';
-      if (res.isFinal) finalText += txt + ' ';
-      else interim += txt;
+      if (res.isFinal) {
+        finalText += txt + ' ';
+        if (res[0] && typeof res[0].confidence === 'number') {
+          finalConf = Math.max(finalConf, res[0].confidence);
+        }
+      } else {
+        interim += txt;
+      }
     }
 
-    if (interim.trim() && subtitlesOn) {
-      showSubtitle('🎤 ' + interim.trim());
+    // Mostra solo anteprima nei sottotitoli mentre parli; invia SOLO su frase completata (isFinal)
+    // così rumori di fondo o TV debole non fanno partire risposte continue
+    const trimmedInterim = interim.trim();
+    if (trimmedInterim && subtitlesOn && normalizeLiveText(trimmedInterim).length >= 4) {
+      showSubtitle('🎤 ' + trimmedInterim);
     }
 
     const cleaned = finalText.trim();
-    if (cleaned) {
-      askLiveAI(cleaned);
+    if (cleaned && isValidLiveSpeech(cleaned, finalConf)) {
+      sendLiveUserText(cleaned);
     }
   };
 
@@ -2786,9 +2992,9 @@ async function askLiveAI(userText) {
     liveHistory = liveHistory.slice(liveHistory.length - LIVE_MAX_HISTORY);
   }
 
-  let systemText = GEMINI_SYSTEM_PROMPT;
+  let systemText = getActiveSystemPrompt();
   if (customAiContext) {
-    systemText = `${GEMINI_SYSTEM_PROMPT}\n\nQuando l'utente chiede informazioni sul documento caricato, basati sul materiale qui sotto:\n--- INIZIO MATERIALE ---\n${customAiContext.slice(0, CONTEXT_MAX_CHARS)}\n--- FINE MATERIALE ---`;
+    systemText = `${getActiveSystemPrompt()}\n\nQuando l'utente chiede informazioni sul documento caricato, basati sul materiale qui sotto:\n--- INIZIO MATERIALE ---\n${customAiContext.slice(0, CONTEXT_MAX_CHARS)}\n--- FINE MATERIALE ---`;
   }
 
   try {
@@ -2809,18 +3015,12 @@ async function askLiveAI(userText) {
       reply = data.choices[0].message.content;
     } else {
       const url = `${PROXY_BASE_URL}/gemini/v1beta/models/${GEMINI_MODEL}:generateContent`;
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          system_instruction: { parts: [{ text: systemText }] },
-          contents: liveHistory,
-          generationConfig: { temperature: 0.7, maxOutputTokens: LIVE_MAX_OUTPUT_TOKENS }
-        })
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error?.message || 'Gemini API error');
-      reply = data.candidates[0].content.parts[0].text;
+      const bodyObj = {
+        system_instruction: { parts: [{ text: systemText }] },
+        contents: liveHistory,
+        generationConfig: { temperature: 0.7, maxOutputTokens: LIVE_MAX_OUTPUT_TOKENS }
+      };
+      reply = await callGeminiWithOptionalSearch(url, bodyObj, shouldUseWebSearch(userText));
     }
 
     if (!liveActive || !liveUsingSpeech) {
@@ -2835,12 +3035,15 @@ async function askLiveAI(userText) {
 
     liveProcessing = false;
     const liveVol = customAiContext ? SPEECH_VOLUME_CONFIG.aiContextVolume : SPEECH_VOLUME_CONFIG.aiNoContextVolume;
+    liveRecentReplyNorm = normalizeLiveText(reply);
     liveSpeaking = true;
     liveOutputLevel = 0; // usa animazione sillabica di speakText invece di aprire fissa la bocca
     speakText(reply, liveVol, () => {
       liveSpeaking = false;
       liveOutputLevel = 0;
-      liveEchoCooldownUntil = Date.now() + 450;
+      liveEchoCooldownUntil = Date.now() + 1600;
+      liveRecentReplyUntil = Date.now() + 5000;
+      clearLiveEarlySend();
       if (liveActive && liveUsingSpeech) {
         enterState('awake', 0);
         if (!liveRecognition && location.protocol !== 'file:') {
@@ -3319,10 +3522,20 @@ function toggleProvider() {
   toast('🤖 AI switched to ' + aiProvider.toUpperCase());
   updateHotkeyMenu();
 }
+function togglePersona() {
+  aiPersona = aiPersona === 'grumpy' ? 'normal' : 'grumpy';
+  try { localStorage.setItem('avatar_persona', aiPersona); } catch (e) {}
+  toast(aiPersona === 'normal' ? '🙂 Personalità: Normale / Utile' : '😈 Personalità: Burbero');
+  updateHotkeyMenu();
+}
 function updateHotkeyMenu() {
   hkMicDebug.classList.toggle('active', micDebug);
   hkProvider.classList.toggle('active', aiProvider === 'groq');
   providerLabel.textContent = aiProvider === 'gemini' ? 'Switch to Groq' : 'Switch to Gemini';
+  if (hkPersona && personaLabel) {
+    hkPersona.classList.toggle('active', aiPersona === 'normal');
+    personaLabel.textContent = aiPersona === 'normal' ? 'Tono: Normale (→ Burbero)' : 'Tono: Burbero (→ Normale)';
+  }
   hkVolume.classList.toggle('active', masterVolPanel.classList.contains('show'));
 }
 function openHotkeyMenu() { hotkeyMenuOpen = true; updateHotkeyMenu(); hotkeyMenuEl.classList.add('show'); }
@@ -3425,6 +3638,7 @@ document.addEventListener('keydown', (e) => {
   if (isTypingInField()) return;
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
   if (e.key === 'g' || e.key === 'G') { e.preventDefault(); toggleProvider(); }
+if (e.key === 'p' || e.key === 'P') { e.preventDefault(); togglePersona(); }
 });
 document.addEventListener('keydown', (e) => {
   if (isTypingInField()) return;
@@ -3517,6 +3731,7 @@ hkVolume.addEventListener('click', (e) => {
 });
 hkMicDebug.addEventListener('click', (e) => { e.stopPropagation(); micDebug = !micDebug; updateHotkeyMenu(); closeHotkeyMenu(); });
 hkProvider.addEventListener('click', (e) => { e.stopPropagation(); toggleProvider(); closeHotkeyMenu(); });
+if (hkPersona) hkPersona.addEventListener('click', (e) => { e.stopPropagation(); togglePersona(); closeHotkeyMenu(); });
 document.body.addEventListener('click', (e) => {
   if (hotkeyMenuOpen && !e.target.closest('#hotkey-menu')) closeHotkeyMenu();
 });
