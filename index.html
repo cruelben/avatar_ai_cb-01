@@ -3107,6 +3107,15 @@ async function askLiveAI(userText) {
   }
 }
 
+let liveMicHintShown = false;
+async function micPermissionState() {
+  try {
+    if (!navigator.permissions || !navigator.permissions.query) return null;
+    const st = await navigator.permissions.query({ name: 'microphone' });
+    return st.state;
+  } catch (e) { return null; }
+}
+
 function startLiveSpeechMode() {
   if (!PROXY_BASE_URL || PROXY_BASE_URL.includes('IL_TUO_INDIRIZZO')) {
     toast('🔑 configura PROXY_BASE_URL', true);
@@ -3134,6 +3143,12 @@ function startLiveSpeechMode() {
 
   const engineLabel = aiProvider === 'groq' ? 'Groq' : GEMINI_MODEL;
   toast(`🎙 LIVE attivo (${engineLabel}) — parla pure`);
+  micPermissionState().then(st => {
+    if (location.protocol === 'file:' && st !== 'granted' && !liveMicHintShown) {
+      liveMicHintShown = true;
+      setTimeout(() => toast('🎙 Da file:// il browser non ricorda il microfono — usa GitHub Pages o localhost'), 2600);
+    }
+  });
   startLiveSpeechRecognition();
 }
 
@@ -3542,7 +3557,12 @@ function stopLiveMode(silent) {
   liveGainNode = null;
 
   hideSubtitle(200);
-  if (wasOn && micEnabled && !aiMode) startMic(false);
+  if (wasOn && micEnabled && !aiMode) {
+    micPermissionState().then(st => {
+      // Da file:// il browser non ricorda il permesso: evita di richiederlo di nuovo spegnendo Live
+      if (location.protocol !== 'file:' || st === 'granted' || micAsked) startMic(false);
+    });
+  }
   if (wasOn && !silent) toast('🎙 LIVE off');
 }
 
