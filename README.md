@@ -74,8 +74,8 @@ Tutte le interazioni principali sono disegnate direttamente sul canvas:
 - Frasi a orari fissi (pausa pranzo, fine giornata, ecc.) definite in `SCHEDULED_EVENTS`.
 
 ### Skin
-- 17 skin disponibili (1 originale wireframe verde + 15 organiche: ameba, medusa, pelosetto, spora, polpetto, germoglio, lucciola, stella, vortice, nuvola, axolotl, goccia, lava, cristallo, camaleonte + 1 scena pixel-art a tutto schermo: `🕹️ Retro Bruno`).
-- **`🕹️ Retro Bruno` (`retro_bruno`)**: scena pixel-art `160×120` a tutto schermo in stile synthwave/Tron con sfondo attenuato (senza sole), Bruno alla scrivania ingrandito al centro (`1.55×`), dita animate sui tasti, bocca e battito palpebre sincronizzati con CB-01, monitor CRT, MCP, Bit, Recognizer, Light Cycle, Tetris e tema HUD ciano/magenta.
+- 3 skin disponibili (`◉ Originale`, `◑ Medusa`, `🕹️ Retro Bruno`).
+- **`🕹️ Retro Bruno` (`retro_bruno`)**: scena pixel-art `160×120` a tutto schermo in stile synthwave/Tron con sfondo attenuato (senza sole), Bruno alla scrivania ingrandito al centro (`1.55×`), dita animate sui tasti, bocca e battito palpebre sincronizzati con CB-01, monitor CRT, MCP, Bit, Recognizer, due Light Cycle indipendenti (blu `→` sinistra e rossa `→` destra) su 4 livelli di profondità con passaggi rari, Tetris e tema HUD ciano/magenta.
 - Selettore con `K` o dal menu `Esc`.
 
 ---
