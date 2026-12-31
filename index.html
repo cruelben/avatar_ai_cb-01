@@ -542,6 +542,19 @@ const SKINS = {
       btnText: '#047857', btnActiveText: '#ffffff',
       labelColor: 'rgba(4,120,87,0.7)', labelActive: '#34d399'
     }
+  },
+  retro_bruno: {
+    label: '🕹️ Retro Bruno', cat: 'scena synthwave 80s', type: 'scene',
+    primary: '#2de2e6',
+    theme: {
+      bodyBg: '#140a2a', main: '#2de2e6', glow: 'rgba(45,226,230,0.8)',
+      haloR: 45, haloG: 226, haloB: 230, particleColor: '#ff5e8a',
+      btnFill: 'rgba(20,10,42,0.78)', btnStroke: 'rgba(45,226,230,0.65)',
+      btnHoverFill: 'rgba(224,51,127,0.28)', btnHoverStroke: '#ff5e8a',
+      btnActiveFill: 'rgba(224,51,127,0.62)', btnActiveStroke: '#ff8ab8',
+      btnText: '#e6fcff', btnActiveText: '#ffffff',
+      labelColor: 'rgba(255,154,200,0.85)', labelActive: '#2de2e6'
+    }
   }
 };
 
@@ -2062,6 +2075,304 @@ function drawOrganicFace(v) {
 }
 
 // ============================================================
+// RETRO BRUNO SCENE (160x120 full-screen pixel art)
+// ============================================================
+const RETRO_STARS = Array.from({ length: 30 }, (_, i) => ({
+  x: 3 + ((i * 47) % 154),
+  y: 2 + ((i * 23) % 24),
+  p: i % 5
+}));
+const RETRO_CODE = [
+  [7, 4, 9, 4], [4, 9, 3, 7], [10, 4, 6, 5], [6, 3, 9, 6],
+  [8, 5, 4, 8], [5, 10, 4, 5], [9, 3, 7, 5]
+];
+const RETRO_TETRIS = [
+  { cells: [[0, 0], [1, 0], [2, 0], [1, 1]], color: '#7a55c9', x: 34, speed: 0.15, off: 0 },
+  { cells: [[0, 0], [0, 1], [1, 1], [2, 1]], color: '#2f93b5', x: 150, speed: 0.11, off: 70 },
+  { cells: [[1, 0], [2, 0], [0, 1], [1, 1]], color: '#b8457a', x: 120, speed: 0.13, off: 105 }
+];
+let retroDoneLines = [];
+let retroCurrentLine = 0;
+let retroBlocksTyped = 0;
+let retroPauseTimer = 0;
+let retroFrame = 0;
+
+function drawRetroBrunoScene(w, h) {
+  const W = 160, H = 120;
+  const isSleep = currentMood === 'sleeping';
+  retroFrame += (isSleep ? 0.25 : 1) * frameScale;
+  const fInt = Math.floor(retroFrame);
+
+  if (!isSleep) {
+    if (retroPauseTimer > 0) {
+      retroPauseTimer -= frameScale;
+      if (retroPauseTimer <= 0) {
+        retroPauseTimer = 0;
+        retroCurrentLine++;
+        retroBlocksTyped = 0;
+        if (retroCurrentLine >= RETRO_CODE.length) {
+          retroDoneLines = [];
+          retroCurrentLine = 0;
+        }
+      }
+    } else if (Math.floor(retroFrame) % 4 === 0 && Math.floor(retroFrame - frameScale) % 4 !== 0) {
+      const line = RETRO_CODE[retroCurrentLine];
+      retroBlocksTyped++;
+      if (retroBlocksTyped >= line.length) {
+        retroDoneLines.push(line);
+        if (retroDoneLines.length > 20) retroDoneLines.shift();
+        retroPauseTimer = 16;
+      }
+    }
+  }
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  const scale = Math.min(w / W, h / H);
+  const oxScene = (w - W * scale) / 2;
+  const oyScene = (h - H * scale) / 2;
+  ctx.translate(oxScene, oyScene);
+  ctx.scale(scale, scale);
+
+  const minX = Math.floor(-oxScene / scale) - 2;
+  const maxX = Math.ceil((w - oxScene) / scale) + 2;
+  const spanW = maxX - minX;
+  const minY = Math.floor(-oyScene / scale) - 2;
+  const maxY = Math.ceil((h - oyScene) / scale) + 2;
+
+  const px = (x, y, pw, ph, c) => {
+    ctx.fillStyle = c;
+    ctx.fillRect(Math.round(x), Math.round(y), Math.round(pw), Math.round(ph));
+  };
+
+  // Sky bands (estese a tutto lo schermo)
+  if (minY < 0) px(minX, minY, spanW, -minY + 1, '#140733');
+  const bands = [
+    [0, 10, '#140733'], [10, 10, '#1e0942'], [20, 10, '#2e0d4f'],
+    [30, 10, '#411159'], [40, 10, '#53185e'], [50, 8, '#661d63'], [58, 8, '#7a2564']
+  ];
+  for (const [y, bh, c] of bands) px(minX, y, spanW, bh, c);
+
+  // Stars
+  for (const s of RETRO_STARS) {
+    const tw = (retroFrame / 16 + s.p) % 5;
+    if (tw > 1.4) px(s.x, s.y, 1, 1, tw > 3.2 ? '#ffffff' : '#9fd9ff');
+  }
+
+  // Horizon + Grid floor (estesi a tutto lo schermo)
+  px(minX, 65, spanW, 1, '#a87fa0');
+  px(minX, 66, spanW, Math.max(H - 66, maxY - 66), '#140a2a');
+  ctx.save();
+  ctx.strokeStyle = '#2de2e6';
+  ctx.globalAlpha = 0.45;
+  ctx.lineWidth = 1;
+  for (let k = -8; k <= 8; k++) {
+    ctx.beginPath(); ctx.moveTo(80, 66); ctx.lineTo(80 + k * 46, Math.max(H, maxY)); ctx.stroke();
+  }
+  ctx.restore();
+  const phase = (retroFrame * 0.012) % 1;
+  const floorH = Math.max(H, maxY) - 66;
+  for (let i = 0; i < 8; i++) {
+    const f = (i + phase) / 8;
+    px(minX, 66 + f * f * floorH, spanW, 1, '#7a295d');
+  }
+
+  // Tetris
+  for (const p of RETRO_TETRIS) {
+    const ty = Math.round(((retroFrame * p.speed + p.off) % 132) - 8);
+    if (ty <= 63) {
+      for (const [cx0, cy0] of p.cells) px(p.x + cx0, ty + cy0, 1, 1, p.color);
+    }
+  }
+
+  // MCP
+  const pulse = (fInt % 70) < 35;
+  px(7, 56, 18, 10, '#071222'); px(9, 44, 14, 12, '#071222'); px(11, 36, 10, 8, '#071222');
+  px(7, 56, 18, 1, '#1e9fc4'); px(9, 44, 14, 1, '#1e9fc4'); px(11, 36, 10, 1, '#1e9fc4');
+  px(7, 56, 1, 10, '#1e9fc4'); px(24, 56, 1, 10, '#1e9fc4');
+  px(9, 44, 1, 12, '#1e9fc4'); px(22, 44, 1, 12, '#1e9fc4');
+  px(11, 36, 1, 8, '#1e9fc4'); px(20, 36, 1, 8, '#1e9fc4');
+  px(7, 60, 18, 1, '#14506b'); px(9, 48, 14, 1, '#14506b');
+  px(13, 40, 6, 4, pulse ? '#ff2d55' : '#c4183c');
+  px(14, 41, 4, 2, pulse ? '#ffd0da' : '#ff6f8c');
+
+  // Bit
+  const bx = Math.round(140 + Math.sin(retroFrame * 0.03) * 6);
+  const by = Math.round(12 + Math.sin(retroFrame * 0.07) * 2);
+  px(bx + 2, by, 1, 1, '#ffe066'); px(bx + 1, by + 1, 3, 1, '#ffb347');
+  px(bx, by + 2, 5, 1, '#ffe066'); px(bx + 1, by + 3, 3, 1, '#ff9f45'); px(bx + 2, by + 4, 1, 1, '#ffe066');
+
+  // Recognizers
+  const drawRec = (rx, ry, edge) => {
+    rx = Math.round(rx); ry = Math.round(ry);
+    const body = '#070b1a';
+    px(rx + 2, ry, 22, 3, body); px(rx + 1, ry + 1, 24, 1, body);
+    px(rx, ry + 3, 5, 8, body); px(rx + 21, ry + 3, 5, 8, body);
+    px(rx + 3, ry, 20, 1, edge); px(rx + 1, ry + 1, 1, 1, edge); px(rx + 24, ry + 1, 1, 1, edge);
+    px(rx, ry + 3, 1, 8, edge); px(rx + 25, ry + 3, 1, 8, edge);
+    px(rx + 4, ry + 3, 1, 8, edge); px(rx + 21, ry + 3, 1, 8, edge);
+    px(rx, ry + 10, 5, 1, edge); px(rx + 21, ry + 10, 5, 1, edge);
+    const rb = (fInt % 40) < 20;
+    px(rx + 8, ry + 2, 2, 1, rb ? '#ff3d6e' : '#5a1830');
+    px(rx + 16, ry + 2, 2, 1, rb ? '#5a1830' : '#ff3d6e');
+  };
+  drawRec(180 - ((retroFrame * 0.6 + 40) % 250), 19, '#2de2e6');
+  drawRec(-40 + ((retroFrame * 0.45 + 150) % 240), 44, '#9b6bff');
+
+  // Light Cycles
+  const lc1 = Math.round(-16 + ((retroFrame * 1.1) % 210));
+  if (lc1 > 0) px(0, 77, lc1 + 1, 1, '#2de2e6');
+  px(lc1 + 1, 76, 2, 3, '#07131c'); px(lc1 + 8, 76, 2, 3, '#07131c');
+  px(lc1 + 1, 78, 2, 1, '#2de2e6'); px(lc1 + 8, 78, 2, 1, '#2de2e6');
+  px(lc1 + 3, 76, 5, 2, '#07131c'); px(lc1 + 3, 76, 5, 1, '#2de2e6');
+  px(lc1 + 5, 74, 2, 2, '#07131c'); px(lc1 + 5, 74, 2, 1, '#2de2e6');
+
+  const lc2 = Math.round(176 - ((retroFrame * 0.9 + 80) % 210));
+  if (lc2 < W) px(lc2 + 9, 73, W - (lc2 + 9), 1, '#ff8a3d');
+  px(lc2 + 1, 72, 2, 3, '#07131c'); px(lc2 + 8, 72, 2, 3, '#07131c');
+  px(lc2 + 1, 74, 2, 1, '#ff8a3d'); px(lc2 + 8, 74, 2, 1, '#ff8a3d');
+  px(lc2 + 3, 72, 5, 2, '#07131c'); px(lc2 + 3, 72, 5, 1, '#ff8a3d');
+  px(lc2 + 4, 70, 2, 2, '#07131c'); px(lc2 + 4, 70, 2, 1, '#ff8a3d');
+
+  // Character: Bruno (ingrandito e centrato al centro della scena)
+  ctx.save();
+  ctx.translate(80, 68);
+  ctx.scale(1.55, 1.55);
+  ctx.translate(-68, -66);
+
+  const bob = Math.sin(retroFrame * 0.05) > 0.55 ? -1 : 0;
+  const isTypingActive = !isSleep && retroPauseTimer <= 0;
+  const lFinger = isTypingActive ? (Math.floor(retroFrame / 4) % 3) : -1;
+  const rFinger = isTypingActive ? (Math.floor((retroFrame + 2) / 5) % 3) : -1;
+  const lShift = isTypingActive ? [0, 1, 0, -1][Math.floor(retroFrame / 17) % 4] : 0;
+  const rShift = isTypingActive ? [0, 1, 2, 1][Math.floor(retroFrame / 21) % 4] : 0;
+
+  px(49, 65 + bob, 22, 5, '#0d3b2d');
+  px(44, 69 + bob, 32, 25, '#0d3b2d');
+  px(44, 69 + bob, 32, 2, '#12513d');
+  px(57, 67 + bob, 1, 7, '#00ff9d');
+  px(63, 67 + bob, 1, 7, '#00ff9d');
+  px(55, 59 + bob, 10, 8, '#c98a62');
+
+  const hy = 36 + bob;
+  px(43, hy + 11, 2, 5, '#e0a377'); px(75, hy + 11, 2, 5, '#e0a377');
+  px(49, hy, 22, 1, '#f2b98a');
+  px(47, hy + 1, 26, 26, '#f2b98a');
+  px(45, hy + 5, 30, 17, '#f2b98a');
+  px(53, hy + 2, 6, 1, '#ffd9b3'); px(55, hy + 3, 4, 1, '#ffe3c4');
+  px(49, hy + 24, 22, 3, '#e2a678');
+  px(47, hy + 16, 2, 2, '#e8a97f'); px(71, hy + 16, 2, 2, '#e8a97f');
+  px(46, hy + 20, 2, 6, '#a7b8ae'); px(72, hy + 20, 2, 6, '#a7b8ae');
+  px(53, hy + 24, 14, 3, '#c8d2cb');
+  px(57, hy + 25, 1, 2, '#eef5f0'); px(62, hy + 25, 1, 2, '#eef5f0');
+  px(60, hy + 15, 2, 4, '#d99a6c'); px(59, hy + 18, 4, 1, '#d99a6c');
+
+  // Mouth synced with CB-01 mouthOpen
+  if (mouthOpen > 0.12) {
+    const mh = mouthOpen > 0.5 ? 3 : 2;
+    px(56, hy + 20, 8, mh, '#3b1510');
+    px(57, hy + 20, 6, 1, '#8a4b3a');
+  } else {
+    px(56, hy + 20, 8, 1, '#8a4b3a');
+    px(55, hy + 19, 1, 1, '#8a4b3a');
+    px(64, hy + 19, 1, 1, '#8a4b3a');
+  }
+
+  // Glasses
+  px(44, hy + 8, 4, 2, '#10181c'); px(72, hy + 8, 4, 2, '#10181c');
+  px(47, hy + 5, 12, 9, '#10181c'); px(61, hy + 5, 12, 9, '#10181c');
+  px(47, hy + 5, 12, 1, '#2a3b3a'); px(61, hy + 5, 12, 1, '#2a3b3a');
+  px(59, hy + 8, 2, 2, '#10181c');
+  px(49, hy + 7, 8, 5, '#8fe8d2'); px(63, hy + 7, 8, 5, '#8fe8d2');
+  px(55, hy + 7, 2, 1, '#c9fff1'); px(69, hy + 7, 2, 1, '#c9fff1');
+
+  // Eyes synced with CB-01 blink/sleep
+  const blink = isSleep || eyeBlink > 0.5 || ((fInt % 250) < 7);
+  const look = [-1, 0, 1, 0][Math.floor(retroFrame / 80) % 4];
+  if (blink) {
+    px(51, hy + 9, 4, 1, '#0a1512'); px(65, hy + 9, 4, 1, '#0a1512');
+  } else {
+    px(51 + look, hy + 8, 2, 2, '#0a1512'); px(65 + look, hy + 8, 2, 2, '#0a1512');
+  }
+  const gl = fInt % 320;
+  if (gl < 12) {
+    const gx = 47 + gl;
+    for (let k = 0; k < 2; k++) {
+      const x = gx - k, y = hy + 8 + k;
+      if (x >= 49 && x <= 56 && y <= hy + 11) px(x, y, 1, 1, '#ffffff');
+    }
+  }
+
+  // Desk & Keyboard
+  px(12, 92, 136, 5, '#3a2350'); px(12, 92, 136, 1, '#ff7ab0');
+  px(12, 97, 136, 1, '#241536'); px(18, 97, 5, 23, '#241536'); px(137, 97, 5, 23, '#241536');
+  px(48, 88, 42, 4, '#cfc7b4'); px(48, 91, 42, 1, '#8f8672'); px(48, 88, 42, 1, '#efe4cc');
+  for (let k = 0; k < 9; k++) {
+    px(50 + k * 4, 89, 2, 1, '#6b6457'); px(52 + k * 4, 90, 2, 1, '#6b6457');
+  }
+  if (lFinger >= 0) px(53 + lShift + lFinger * 2, 89, 2, 1, '#00ff9d');
+  if (rFinger >= 0) px(62 + rShift + rFinger * 2, 90, 2, 1, '#00ff9d');
+
+  // Arms & hands (palmo stabile, singole dita che premono i tasti)
+  px(40, 76, 7, 10, '#0d3b2d'); px(40, 82, 14, 5, '#0d3b2d');
+  px(51, 82, 3, 5, '#12513d');
+  const lx = 53 + lShift;
+  px(lx, 84, 6, 3, '#f2b98a');
+  px(lx + 1, 83, 4, 1, '#ffd4ad');
+  for (let d = 0; d < 3; d++) {
+    px(lx + d * 2, 87 + (lFinger === d ? 1 : 0), 1, 2, '#e2a678');
+  }
+
+  px(73, 76, 7, 10, '#0d3b2d'); px(66, 82, 14, 5, '#0d3b2d');
+  px(66, 82, 3, 5, '#12513d');
+  const rx = 62 + rShift;
+  px(rx, 84, 6, 3, '#f2b98a');
+  px(rx + 1, 83, 4, 1, '#ffd4ad');
+  for (let d = 0; d < 3; d++) {
+    px(rx + d * 2, 87 + (rFinger === d ? 1 : 0), 1, 2, '#e2a678');
+  }
+
+  // Retro CRT monitor
+  px(108, 88, 12, 4, '#b3a488'); px(102, 91, 24, 1, '#9c8f76');
+  px(94, 58, 40, 30, '#d7c9ae'); px(132, 58, 2, 30, '#b3a488');
+  px(94, 86, 40, 2, '#b3a488'); px(94, 58, 40, 1, '#efe4cc');
+  px(97, 61, 34, 22, '#8a7f6a'); px(98, 62, 32, 20, '#04120c');
+  px(100, 84, 2, 1, (aiProcessing || liveProcessing) ? '#ffbe55' : '#00ff9d');
+  px(116, 84, 10, 1, '#8a7f6a');
+
+  const rows = [];
+  for (const line of retroDoneLines.slice(-6)) rows.push({ blocks: line, partial: false });
+  if (retroPauseTimer === 0 && retroBlocksTyped > 0 && retroCurrentLine < RETRO_CODE.length) {
+    rows.push({ blocks: RETRO_CODE[retroCurrentLine].slice(0, retroBlocksTyped), partial: true });
+  }
+  const shown = rows.slice(-6);
+  let cursorX = 100, cursorY = 63;
+  for (let r = 0; r < shown.length; r++) {
+    const row = shown[r], y = 63 + r * 3;
+    let x = 100;
+    const col = row.partial ? '#00ff9d' : '#00d688';
+    for (const bw of row.blocks) { px(x, y, bw, 1, col); x += bw + 1; }
+    cursorX = Math.min(x, 128); cursorY = y;
+  }
+  if ((fInt % 36) < 18) px(cursorX + 1, cursorY - 1, 2, 3, '#00ff9d');
+
+  // Pink mug + steam
+  px(20, 84, 7, 8, '#ff4f8b'); px(20, 84, 7, 1, '#ffb3cf'); px(21, 85, 5, 1, '#3b1327');
+  px(27, 86, 2, 1, '#ff4f8b'); px(29, 87, 1, 3, '#ff4f8b'); px(27, 89, 2, 1, '#ff4f8b');
+  for (let i = 0; i < 3; i++) {
+    const ph = ((retroFrame * 0.012) + i * 0.33) % 1;
+    if (ph < 0.85) {
+      const sy = 83 - Math.floor(ph * 14);
+      const sx = 23 + (i === 1 ? 1 : 0) + Math.round(Math.sin(ph * 6.28 + i) * 1.5);
+      px(sx, sy, 1, 1, ph < 0.5 ? '#ffd6e7' : '#b08fb5');
+    }
+  }
+
+  ctx.restore();
+  ctx.restore();
+}
+
+// ============================================================
 // DRAW AVATAR — dispatch
 // ============================================================
 function drawAvatar() {
@@ -2084,49 +2395,53 @@ function drawAvatar() {
   updateSleepZs(cx, cy);
   const intensity = currentMood === 'sleeping' ? 0.04 : (currentMood === 'greeting' ? 0.18 : (isSpeaking ? 0.16 + mouthOpen * 0.12 : 0.075));
 
-  ctx.save(); ctx.translate(ox, oy);
-  const [hr, hg, hb] = getHaloRgb(currentTheme);
-  const halo = ctx.createRadialGradient(cx, cy, 25, cx, cy, 190 * ZOOM);
-  halo.addColorStop(0, `rgba(${hr},${hg},${hb},${intensity})`);
-  halo.addColorStop(1, `rgba(${hr},${hg},${hb},0)`);
-  ctx.fillStyle = halo; ctx.fillRect(-ox, -oy, LW, LH); ctx.restore();
-
-  // Anello radiale rotante mentre l'AI elabora o la Live si connette
-  if (aiProcessing || liveProcessing || liveConnecting) {
-    ctx.save();
-    ctx.translate(ox + cx, oy + cy);
-    const ringR = Math.min(138 * currentScaleZoom, Math.min(LW, LH) * 0.42);
-    const angle = time * 1.9;
-    ctx.strokeStyle = 'rgba(255, 190, 85, 0.72)';
-    ctx.shadowBlur = 12; ctx.shadowColor = 'rgba(255, 190, 85, 0.6)';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath(); ctx.arc(0, 0, ringR, angle, angle + 1.15); ctx.stroke();
-    ctx.beginPath(); ctx.arc(0, 0, ringR, angle + Math.PI, angle + Math.PI + 0.85); ctx.stroke();
-    ctx.globalAlpha = 0.22;
-    ctx.setLineDash([3, 7]);
-    ctx.beginPath(); ctx.arc(0, 0, ringR + 8, -angle * 0.6, -angle * 0.6 + Math.PI * 2); ctx.stroke();
-    ctx.restore();
-  }
-
-  const particleIntensity = isSpeaking ? Math.min(1, 0.3 + mouthOpen * 0.7) : (currentMood === 'sleeping' ? 0.02 : (aiProcessing ? 0.18 : 0.10));
-  const particleLimit = isMobilePerf ? 32 : particles.length;
-  for (let i = 0; i < particleLimit; i++) { particles[i].update(particleIntensity); particles[i].draw(); }
-
-  if (currentSkin === 'default') {
-    ctx.save(); ctx.translate(ox, oy); drawWaves(cx, cy); ctx.restore();
-  }
-
   const skin = SKINS[currentSkin];
-  if (skin.type === 'default') {
-    drawDefaultFace(cx, cy, ox, oy);
+  if (skin.type === 'scene') {
+    drawRetroBrunoScene(LW, LH);
   } else {
-    drawOrganicFace(skin);
-  }
+    ctx.save(); ctx.translate(ox, oy);
+    const [hr, hg, hb] = getHaloRgb(currentTheme);
+    const halo = ctx.createRadialGradient(cx, cy, 25, cx, cy, 190 * ZOOM);
+    halo.addColorStop(0, `rgba(${hr},${hg},${hb},${intensity})`);
+    halo.addColorStop(1, `rgba(${hr},${hg},${hb},0)`);
+    ctx.fillStyle = halo; ctx.fillRect(-ox, -oy, LW, LH); ctx.restore();
 
-  if (currentSkin === 'default' && glitchIntensity > 0.2 && currentMood !== 'sleeping') {
-    ctx.save(); ctx.globalAlpha = glitchIntensity * 0.28; ctx.fillStyle = currentTheme.main;
-    for (let i = 0; i < 4; i++) { const y = Math.random() * LH; ctx.fillRect(0, y, LW, 1 + Math.random() * 3); }
-    ctx.restore();
+    // Anello radiale rotante mentre l'AI elabora o la Live si connette
+    if (aiProcessing || liveProcessing || liveConnecting) {
+      ctx.save();
+      ctx.translate(ox + cx, oy + cy);
+      const ringR = Math.min(138 * currentScaleZoom, Math.min(LW, LH) * 0.42);
+      const angle = time * 1.9;
+      ctx.strokeStyle = 'rgba(255, 190, 85, 0.72)';
+      ctx.shadowBlur = 12; ctx.shadowColor = 'rgba(255, 190, 85, 0.6)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(0, 0, ringR, angle, angle + 1.15); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, ringR, angle + Math.PI, angle + Math.PI + 0.85); ctx.stroke();
+      ctx.globalAlpha = 0.22;
+      ctx.setLineDash([3, 7]);
+      ctx.beginPath(); ctx.arc(0, 0, ringR + 8, -angle * 0.6, -angle * 0.6 + Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
+
+    const particleIntensity = isSpeaking ? Math.min(1, 0.3 + mouthOpen * 0.7) : (currentMood === 'sleeping' ? 0.02 : (aiProcessing ? 0.18 : 0.10));
+    const particleLimit = isMobilePerf ? 32 : particles.length;
+    for (let i = 0; i < particleLimit; i++) { particles[i].update(particleIntensity); particles[i].draw(); }
+
+    if (currentSkin === 'default') {
+      ctx.save(); ctx.translate(ox, oy); drawWaves(cx, cy); ctx.restore();
+    }
+
+    if (skin.type === 'default') {
+      drawDefaultFace(cx, cy, ox, oy);
+    } else {
+      drawOrganicFace(skin);
+    }
+
+    if (currentSkin === 'default' && glitchIntensity > 0.2 && currentMood !== 'sleeping') {
+      ctx.save(); ctx.globalAlpha = glitchIntensity * 0.28; ctx.fillStyle = currentTheme.main;
+      for (let i = 0; i < 4; i++) { const y = Math.random() * LH; ctx.fillRect(0, y, LW, 1 + Math.random() * 3); }
+      ctx.restore();
+    }
   }
 
   ctx.save(); ctx.translate(ox, oy); drawSleepZs(); ctx.restore();

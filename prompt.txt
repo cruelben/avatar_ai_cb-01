@@ -1,9 +1,9 @@
 PROMPT DI RIAVVIO — CB-01 Desk Avatar (D:\lab_codes\avatar)
-Aggiornato: 2026-12-29 | Versione: v1.4.0 | Repo: https://github.com/cruelben/avatar_ai_cb-01
+Aggiornato: 2026-12-31 | Versione: v1.4.0 | Repo: https://github.com/cruelben/avatar_ai_cb-01
 
 1. OBIETTIVO DEL PROGETTO
 CB-01 è un avatar da scrivania interattivo in stile CRT neon (zero build step, zero server, puro HTML/CSS/JS) utilizzabile in locale (file://) o pubblicato su GitHub Pages (HTTPS).
-- Volto animato su Canvas 2D (16 skin: 1 wireframe verde originale + 15 organiche).
+- Volto animato su Canvas 2D (17 skin: 1 wireframe verde originale + 15 organiche + 1 scena pixel-art full-screen Retro Bruno).
 - Voce unificata italiana tramite Web Speech API (speechSynthesis / speakText) su tutte le modalità: A, T, L e dialogo vocale Live.
 - Modalità AI testuali (A con contesto, T libera) e dialogo vocale bidirezionale Gemini Live (icona waveform / tasto N) tramite proxy Cloudflare Worker (https://cb01-proxy.cruelben.workers.dev) che protegge le chiavi API (Gemini e Groq).
 - Ambiente di esecuzione: browser Chromium (Chrome/Edge consigliati), Windows 11 / GitHub Pages.
@@ -53,6 +53,7 @@ Configurazione attuale in index.html:
 - Aggiunti occhiali rettangolari con montatura spessa e leggero riflesso sulle lenti + accenno discreto di barba corta con qualche pelo bianco sparso (mento, mascella e guance basse; senza baffi) alla skin wireframe originale (drawDefaultFace) in index.html, per richiamare l'aspetto dell'autore.
 - Aggiunta memoria persistente opzionale memoria.js (window.AVATAR_MEMORIA) in index.html: loadSystemMemory() la carica come tag script con cache-busting (funziona da file:// e su GitHub Pages, fallback vuoto se manca), compactMemory() toglie spazi doppi, tab, righe vuote e duplicate e applica il tetto MEMORY_MAX_CHARS=1000, memoryBlock() la aggiunge con etichetta minima al prompt di sistema in T, A (dopo materiale) e Live (entrambi i motori). Contenuto iniziale: si chiama Cibigero Bruno, è un dipendente Stellantis, il creatore si chiama Bruno.
 - Documentazione aggiornata (README.md e prompt.txt) per memoria.js: formato, funzionamento, risparmio token, risoluzione problemi.
+- Aggiunta la 17ª skin `retro_bruno` (`🕹️ Retro Bruno`, `type: 'scene'`) in `SKINS` + renderer `drawRetroBrunoScene(LW, LH)` in `index.html`: scena pixel-art `160×120` a tutto schermo in stile synthwave/Tron (cielo stellato senza sole, toni rossicci attenuati, griglia prospettica estesa ai bordi, MCP, Bit, Recognizer, Light Cycle, Tetris), Bruno ingrandito e centrato (`1.55×`), dita animate singolarmente sulla tastiera con pause tra le righe, bocca sincronizzata a `mouthOpen`, battito palpebre collegato a `eyeBlink`, LED monitor ambra durante elaborazione AI e tema HUD ciano/magenta (`#2de2e6` / `#ff5e8a` su `#140a2a`).
 
 4. VINCOLI E DETTAGLI ANCORA APERTI
 Vincoli da rispettare:
